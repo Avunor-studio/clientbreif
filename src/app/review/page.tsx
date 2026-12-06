@@ -1,8 +1,12 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Brand } from "@/components/brand";
+import { MessageSquare } from "lucide-react";
+import { PortalBrand, portalBrandStyle } from "@/components/portal-brand";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/browser-api";
+import type { WorkspaceBranding } from "@/lib/branding-model";
+import type { SectionComment } from "@/lib/review-model";
+
 type Review = {
   title: string;
   brief: {
@@ -10,18 +14,33 @@ type Review = {
     scope: { text: string }[];
     deliverables: { text: string }[];
     requirements: { text: string }[];
+    customSections?: { key: string; label: string; items: { text: string }[] }[];
     openQuestions: string[];
   };
   versionDate: string;
   expiresAt: string;
-  response: { decision: string; comments: string; name: string } | null;
+  branding?: WorkspaceBranding | null;
+  response: {
+    decision: string;
+    comments: string;
+    section_comments?: SectionComment[];
+    name: string;
+  } | null;
 };
+
+function commentKey(section: string, itemIndex: number | null) {
+  return `${section}:${itemIndex === null ? "section" : itemIndex}`;
+}
+
 export default function ReviewPage() {
   const [token, setToken] = useState("");
   const [data, setData] = useState<Review | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [decision, setDecision] = useState("approved");
+  const [draftComments, setDraftComments] = useState<Record<string, SectionComment>>({});
+  const [openEditor, setOpenEditor] = useState<string | null>(null);
+
   useEffect(() => {
     const t =
       new URLSearchParams(window.location.hash.slice(1)).get("token") || "";
@@ -36,6 +55,137 @@ export default function ReviewPage() {
       .then(setData)
       .catch((e) => setError(e.message));
   }, []);
+
+  function updateSectionComment(
+    section: string,
+    sectionLabel: string,
+    itemIndex: number | null,
+    itemExcerpt: string,
+    value: string,
+  ) {
+    const key = commentKey(section, itemIndex);
+    setDraftComments((prev) => {
+      const next = { ...prev };
+      if (!value.trim() && openEditor !== key) {
+        delete next[key];
+      } else {
+        next[key] = {
+          section,
+          sectionLabel,
+          itemIndex,
+          itemExcerpt: itemExcerpt.slice(0, 200),
+          comment: value,
+        };
+      }
+      return next;
+    });
+  }
+
+  function removeSectionComment(key: string) {
+    setDraftComments((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    if (openEditor === key) setOpenEditor(null);
+  }
+
+  const activeSectionComments = Object.values(draftComments).filter((c) =>
+    c.comment.trim(),
+  );
+
+  function renderItemCommentControl(
+    section: string,
+    sectionLabel: string,
+    itemIndex: number | null,
+    itemExcerpt: string,
+  ) {
+    if (!data) return null;
+    const key = commentKey(section, itemIndex);
+    if (data.response) {
+      const saved = (data.response.section_comments || []).filter(
+        (c) => c.section === section && c.itemIndex === itemIndex,
+      );
+      if (!saved.length) return null;
+      return (
+        <div className="section-comment-saved">
+          {saved.map((c, idx) => (
+            <p className="small" key={idx}>
+              <strong>Client note:</strong> {c.comment}
+            </p>
+          ))}
+        </div>
+      );
+    }
+
+    const existing = draftComments[key];
+    const isOpen = openEditor === key;
+    return (
+      <div className="section-comment-wrap">
+        <div className="row" style={{ gap: 8 }}>
+          <button
+            type="button"
+            className="section-comment-trigger"
+            onClick={() => setOpenEditor(isOpen ? null : key)}
+          >
+            <MessageSquare size={12} aria-hidden="true" />
+            {existing?.comment.trim()
+              ? isOpen
+                ? "Hide comment"
+                : "Edit comment"
+              : isOpen
+                ? "Cancel"
+                : "Add comment"}
+          </button>
+          {existing?.comment.trim() && !isOpen && (
+            <span className="section-comment-pill">Note attached</span>
+          )}
+        </div>
+        {isOpen && (
+          <div className="section-comment-box stack" style={{ gap: 8 }}>
+            <textarea
+              className="textarea"
+              rows={2}
+              maxLength={1500}
+              aria-label={`Comment on ${sectionLabel}`}
+              placeholder={`Add feedback on ${sectionLabel.toLowerCase()}…`}
+              value={existing?.comment || ""}
+              onChange={(e) =>
+                updateSectionComment(
+                  section,
+                  sectionLabel,
+                  itemIndex,
+                  itemExcerpt,
+                  e.target.value,
+                )
+              }
+            />
+            <div className="row between">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setOpenEditor(null)}
+              >
+                Done
+              </Button>
+              {existing && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => removeSectionComment(key)}
+                >
+                  Remove
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   async function respond(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!data) return;
@@ -43,10 +193,14 @@ export default function ReviewPage() {
     setBusy(true);
     setError("");
     try {
+      const sectionComments = activeSectionComments.map((c) => ({
+        ...c,
+        comment: c.comment.trim(),
+      }));
       const response = await api<NonNullable<Review["response"]>>(
         "review/respond",
         "POST",
-        { ...fields, token },
+        { ...fields, token, sectionComments },
       );
       setData({ ...data, response });
     } catch (e) {
@@ -55,10 +209,11 @@ export default function ReviewPage() {
       setBusy(false);
     }
   }
+
   return (
-    <main className="review-page">
+    <main className="review-page" style={portalBrandStyle(data?.branding)}>
       <header className="review-header">
-        <Brand />
+        <PortalBrand branding={data?.branding} />
         <span>CLIENT REVIEW</span>
       </header>
       {error && !data && (
@@ -114,13 +269,42 @@ export default function ReviewPage() {
           <article className="card stack review-document">
             <h2>Project brief</h2>
             <p style={{ whiteSpace: "pre-wrap" }}>{data.brief.overview}</p>
-            {(["scope", "deliverables", "requirements"] as const).map((k) => (
-              <section key={k}>
-                <h3>{k[0].toUpperCase() + k.slice(1)}</h3>
-                {data.brief[k].length ? (
-                  <ul>
-                    {data.brief[k].map((x, i) => (
-                      <li key={i}>{x.text}</li>
+            {renderItemCommentControl("overview", "Overview", null, data.brief.overview)}
+            {(["scope", "deliverables", "requirements"] as const).map((k) => {
+              const label = k[0].toUpperCase() + k.slice(1);
+              return (
+                <section key={k}>
+                  <h3>{label}</h3>
+                  {data.brief[k].length ? (
+                    <ul className="review-items">
+                      {data.brief[k].map((x, i) => (
+                        <li key={i}>
+                          <div>{x.text}</div>
+                          {renderItemCommentControl(k, label, i, x.text)}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="muted small">Not specified.</p>
+                  )}
+                </section>
+              );
+            })}
+            {(data.brief.customSections || []).map((section) => (
+              <section key={section.key}>
+                <h3>{section.label}</h3>
+                {section.items.length ? (
+                  <ul className="review-items">
+                    {section.items.map((x, i) => (
+                      <li key={i}>
+                        <div>{x.text}</div>
+                        {renderItemCommentControl(
+                          `custom:${section.key}`,
+                          section.label,
+                          i,
+                          x.text,
+                        )}
+                      </li>
                     ))}
                   </ul>
                 ) : (
@@ -131,9 +315,12 @@ export default function ReviewPage() {
             <section>
               <h3>Open questions</h3>
               {data.brief.openQuestions.length ? (
-                <ul>
+                <ul className="review-items">
                   {data.brief.openQuestions.map((q, i) => (
-                    <li key={i}>{q}</li>
+                    <li key={i}>
+                      <div>{q}</div>
+                      {renderItemCommentControl("openQuestions", "Open questions", i, q)}
+                    </li>
                   ))}
                 </ul>
               ) : (
@@ -150,9 +337,26 @@ export default function ReviewPage() {
                     : "Changes requested"}
                 </h2>
                 <p>Response recorded from {data.response.name}.</p>
-                <p style={{ whiteSpace: "pre-wrap" }}>
-                  {data.response.comments}
-                </p>
+                {data.response.comments && (
+                  <p style={{ whiteSpace: "pre-wrap" }}>
+                    {data.response.comments}
+                  </p>
+                )}
+                {data.response.section_comments &&
+                  data.response.section_comments.length > 0 && (
+                    <div className="stack" style={{ gap: 8 }}>
+                      <strong className="small">Section comments:</strong>
+                      <ul className="section-comments-list">
+                        {data.response.section_comments.map((sc, idx) => (
+                          <li key={idx} className="small">
+                            <strong>{sc.sectionLabel}</strong>
+                            {sc.itemExcerpt ? ` ("${sc.itemExcerpt}")` : ""}:{" "}
+                            {sc.comment}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 <p className="small muted">
                   This response applies to this brief version only. Contact the
                   agency if you need to change your response.
@@ -166,6 +370,21 @@ export default function ReviewPage() {
                   link can respond; the name and email below are self-reported,
                   not verified identity or an electronic signature.
                 </p>
+                {activeSectionComments.length > 0 && (
+                  <div className="notice small">
+                    <strong>
+                      {activeSectionComments.length} section comment
+                      {activeSectionComments.length === 1 ? "" : "s"} attached:
+                    </strong>
+                    <ul className="section-comments-list" style={{ marginTop: 6 }}>
+                      {activeSectionComments.map((sc) => (
+                        <li key={commentKey(sc.section, sc.itemIndex)}>
+                          <strong>{sc.sectionLabel}</strong>: {sc.comment}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 <form className="stack" onSubmit={(e) => void respond(e)}>
                   <div className="form-grid">
                     <label className="label">
@@ -203,13 +422,20 @@ export default function ReviewPage() {
                     </select>
                   </label>
                   <label className="label">
-                    Comments
+                    Overall comments
                     <textarea
                       className="textarea"
                       name="comments"
-                      required={decision === "changes_requested"}
+                      required={
+                        decision === "changes_requested" &&
+                        activeSectionComments.length === 0
+                      }
                       maxLength={5000}
-                      placeholder="Describe any changes needed. Required when requesting changes."
+                      placeholder={
+                        activeSectionComments.length > 0
+                          ? "Optional summary note (you already added section comments above)."
+                          : "Describe any changes needed. Required when requesting changes."
+                      }
                     />
                   </label>
                   <Button disabled={busy}>
@@ -222,6 +448,7 @@ export default function ReviewPage() {
         </>
       )}
       <footer className="review-footer">
+        {data?.branding?.footer_note ? `${data.branding.footer_note} · ` : ""}
         Only this saved brief is shared with you. Your response belongs to this
         version.
       </footer>

@@ -4,12 +4,17 @@ import { randomUUID, randomBytes, createHash } from "node:crypto";
 import { z } from "zod";
 import { start } from "workflow/api";
 import { HookConflictError } from "workflow/errors";
-import { context, checked, scopedMeeting, HttpError, MAX_JSON_BODY_BYTES, readJsonObject } from "@/lib/server";
+import { context, checked, scopedMeeting, HttpError, isMissingSchemaError, MAX_JSON_BODY_BYTES, readJsonObject } from "@/lib/server";
 import { adminDb } from "@/lib/admin-db";
 import { ApiBudgetError, limitAccount, limitVisitor, startsProcessing } from "@/lib/rate-limit";
 import { missingConfig, env, generationApiKeyName } from "@/lib/config";
 import { publicIntake, projectFeature } from "@/lib/project-api";
 import type { IntakeResponse } from "@/lib/intake-model";
+import { brandingInputSchema, type WorkspaceBranding } from "@/lib/branding-model";
+import { templateInputSchema, type WorkspaceTemplate } from "@/lib/template-model";
+import { languageModeSchema, outputLanguageSchema } from "@/lib/language-model";
+import { sectionCommentsSchema, type SectionComment } from "@/lib/review-model";
+import { renderBriefPdf } from "@/lib/pdf-export";
 import {
   idSchema,
   outputSchema,
@@ -42,6 +47,7 @@ const projectSchema = z.object({
   name: z.string().trim().min(1).max(150),
   client_id: idSchema,
   description: z.string().max(5000).default(""),
+  template_id: idSchema.nullable().optional(),
 });
 
 async function reviewRead(token: string) {
@@ -49,10 +55,16 @@ async function reviewRead(token: string) {
   const link = checked(
     await db
       .from("review_links")
-      .select("id,version_id,expires_at,revoked_at")
+      .select("id,organization_id,version_id,expires_at,revoked_at")
       .eq("token_hash", hash(token))
       .maybeSingle(),
-  );
+  ) as {
+    id: string;
+    organization_id?: string;
+    version_id: string;
+    expires_at: string;
+    revoked_at: string | null;
+  } | null;
   if (!link || link.revoked_at || new Date(link.expires_at) <= new Date())
     throw new HttpError(410, "This review link has expired or been revoked.");
   const v = checked(
@@ -71,13 +83,32 @@ async function reviewRead(token: string) {
   );
   if (m.deleted_at)
     throw new HttpError(410, "This brief is no longer available.");
-  const response = checked(
-    await db
+  let responseQuery = await db
+    .from("review_responses")
+    .select("decision,comments,section_comments,created_at,name")
+    .eq("link_id", link.id)
+    .maybeSingle();
+  if (responseQuery.error && isMissingSchemaError(responseQuery.error)) {
+    responseQuery = (await db
       .from("review_responses")
       .select("decision,comments,created_at,name")
       .eq("link_id", link.id)
-      .maybeSingle(),
-  );
+      .maybeSingle()) as typeof responseQuery;
+  }
+  const response = checked(responseQuery);
+  let branding: WorkspaceBranding | null = null;
+  if (link.organization_id) {
+    const brandingRes = await db
+      .from("workspace_branding")
+      .select("display_name,logo_url,accent_color,footer_note")
+      .eq("organization_id", link.organization_id)
+      .maybeSingle();
+    if (brandingRes.error) {
+      if (!isMissingSchemaError(brandingRes.error)) throw new Error(brandingRes.error.message);
+    } else {
+      branding = (brandingRes.data as WorkspaceBranding | null) ?? null;
+    }
+  }
   const brief = v.content.brief as Output["brief"];
   return {
     title: m.title,
@@ -86,11 +117,17 @@ async function reviewRead(token: string) {
       scope: brief.scope.map(({ text }) => ({ text })),
       deliverables: brief.deliverables.map(({ text }) => ({ text })),
       requirements: brief.requirements.map(({ text }) => ({ text })),
+      customSections: (brief.customSections || []).map((section) => ({
+        key: section.key,
+        label: section.label,
+        items: section.items.map(({ text }) => ({ text })),
+      })),
       openQuestions: brief.openQuestions,
     },
     versionDate: v.created_at,
     expiresAt: link.expires_at,
     response,
+    ...(branding ? { branding } : {}),
   };
 }
 
@@ -126,10 +163,16 @@ async function handle(
             email: z.email().max(254),
             decision: z.enum(["approved", "changes_requested"]),
             comments: z.string().max(5000).default(""),
+            sectionComments: sectionCommentsSchema.optional(),
           })
           .parse(body);
-        if (input.decision === "changes_requested" && !input.comments.trim())
-          throw new HttpError(400, "Describe the changes you need.");
+        const sectionComments = input.sectionComments || [];
+        if (
+          input.decision === "changes_requested" &&
+          !input.comments.trim() &&
+          !sectionComments.length
+        )
+          throw new HttpError(400, "Describe the changes you need or add a section comment.");
         await reviewRead(token);
         const response = checked(
           await adminDb().rpc("submit_review", {
@@ -138,11 +181,13 @@ async function handle(
             p_email: input.email,
             p_decision: input.decision,
             p_comments: input.comments,
+            ...(sectionComments.length ? { p_section_comments: sectionComments } : {}),
           }),
         );
         return ok({
           decision: response.decision,
           comments: response.comments,
+          section_comments: response.section_comments || [],
           name: response.name,
           created_at: response.created_at,
         });
@@ -204,6 +249,29 @@ async function handle(
       ]);
       const [clients, projects, meetings, links, versions, runs, cleanup, projectRuns, allowance] =
         results.map(checked);
+      const [brandingRes, templatesRes] = await Promise.all([
+        db
+          .from("workspace_branding")
+          .select("display_name,logo_url,accent_color,footer_note")
+          .eq("organization_id", organization_id)
+          .maybeSingle(),
+        db
+          .from("workspace_templates")
+          .select("*")
+          .eq("organization_id", organization_id)
+          .order("is_default", { ascending: false })
+          .order("created_at", { ascending: false }),
+      ]);
+      const branding = brandingRes.error
+        ? isMissingSchemaError(brandingRes.error)
+          ? null
+          : checked(brandingRes)
+        : (brandingRes.data as WorkspaceBranding | null);
+      const templates = templatesRes.error
+        ? isMissingSchemaError(templatesRes.error)
+          ? []
+          : checked(templatesRes)
+        : (templatesRes.data as WorkspaceTemplate[]);
       return ok({
         allowance,
         clients,
@@ -213,29 +281,161 @@ async function handle(
         versions,
         runs: [...runs, ...projectRuns],
         cleanup,
+        branding,
+        templates,
         isAdmin: ctx.isAdmin,
         missing: missingConfig(),
         orgId: organization_id,
       });
     }
-    if (path[0] === "projects" && (path.length >= 3 || (path.length === 2 && method === "GET")))
-      return ok(await projectFeature(req, path, ctx));
+    if (path[0] === "branding") {
+      if (method === "GET") {
+        const res = await db
+          .from("workspace_branding")
+          .select("display_name,logo_url,accent_color,footer_note")
+          .eq("organization_id", organization_id)
+          .maybeSingle();
+        if (res.error && isMissingSchemaError(res.error)) return ok(null);
+        return ok(checked(res));
+      }
+      if (method === "PATCH") {
+        await context(true);
+        const input = brandingInputSchema.parse(await readJsonObject(req));
+        const saved = checked(
+          await adminDb()
+            .from("workspace_branding")
+            .upsert({
+              organization_id,
+              ...input,
+              updated_at: new Date().toISOString(),
+            })
+            .select("display_name,logo_url,accent_color,footer_note")
+            .single(),
+        );
+        return ok(saved);
+      }
+    }
+    if (path[0] === "templates") {
+      if (method === "GET" && path.length === 1) {
+        const res = await db
+          .from("workspace_templates")
+          .select("*")
+          .eq("organization_id", organization_id)
+          .order("is_default", { ascending: false })
+          .order("created_at", { ascending: false });
+        if (res.error && isMissingSchemaError(res.error)) return ok([]);
+        return ok(checked(res));
+      }
+      if (method === "POST" && path.length === 1) {
+        await context(true);
+        const input = templateInputSchema.parse(await readJsonObject(req));
+        if (input.is_default) {
+          checked(
+            await adminDb()
+              .from("workspace_templates")
+              .update({ is_default: false })
+              .eq("organization_id", organization_id)
+              .eq("is_default", true),
+          );
+        }
+        const created = checked(
+          await adminDb()
+            .from("workspace_templates")
+            .insert({
+              organization_id,
+              ...input,
+            })
+            .select("*")
+            .single(),
+        );
+        return ok(created, 201);
+      }
+      if (path.length === 2 && (method === "PATCH" || method === "DELETE")) {
+        await context(true);
+        const templateId = idSchema.parse(path[1]);
+        if (method === "PATCH") {
+          const input = templateInputSchema.parse(await readJsonObject(req));
+          if (input.is_default) {
+            checked(
+              await adminDb()
+                .from("workspace_templates")
+                .update({ is_default: false })
+                .eq("organization_id", organization_id)
+                .eq("is_default", true)
+                .neq("id", templateId),
+            );
+          }
+          const updated = checked(
+            await adminDb()
+              .from("workspace_templates")
+              .update({
+                ...input,
+                updated_at: new Date().toISOString(),
+              })
+              .eq("id", templateId)
+              .eq("organization_id", organization_id)
+              .select("*")
+              .maybeSingle(),
+          );
+          if (!updated) throw new HttpError(404, "Template not found.");
+          return ok(updated);
+        }
+        checked(
+          await adminDb()
+            .from("projects")
+            .update({ template_id: null })
+            .eq("organization_id", organization_id)
+            .eq("template_id", templateId),
+        );
+        const deleted = checked(
+          await adminDb()
+            .from("workspace_templates")
+            .delete()
+            .eq("id", templateId)
+            .eq("organization_id", organization_id)
+            .select("id")
+            .maybeSingle(),
+        );
+        if (!deleted) throw new HttpError(404, "Template not found.");
+        return ok({ deleted: true });
+      }
+    }
+    if (path[0] === "projects" && (path.length >= 3 || (path.length === 2 && method === "GET"))) {
+      const result = await projectFeature(req, path, ctx);
+      return result instanceof NextResponse ? result : ok(result);
+    }
     if (path[0] === "clients" || path[0] === "projects") {
       const resource = path[0];
       if (method === "POST" || method === "PATCH") {
-        const data = (
+        const rawBody = await readJsonObject(req);
+        const parsed = (
           resource === "clients" ? clientSchema : projectSchema
-        ).parse(await readJsonObject(req));
+        ).parse(rawBody);
+        if (resource === "projects") {
+          const p = parsed as z.infer<typeof projectSchema>;
+          if (p.template_id) {
+            const tpl = checked(
+              await db
+                .from("workspace_templates")
+                .select("id")
+                .eq("id", p.template_id)
+                .eq("organization_id", organization_id)
+                .maybeSingle(),
+            );
+            if (!tpl) throw new HttpError(404, "Template not found.");
+          }
+          if (p.template_id === undefined) delete (parsed as Record<string, unknown>).template_id;
+        }
         const result =
           method === "POST"
             ? await db
                 .from(resource)
-                .insert({ ...data, organization_id })
+                .insert({ ...parsed, organization_id })
                 .select()
                 .single()
             : await db
                 .from(resource)
-                .update(data)
+                .update(parsed)
                 .eq("id", idSchema.parse(path[1]))
                 .eq("organization_id", organization_id)
                 .select()
@@ -254,6 +454,8 @@ async function handle(
             mime: z.string(),
             duration: z.number(),
             consent: z.literal(true),
+            language_mode: languageModeSchema.default("en"),
+            output_language: outputLanguageSchema.default("en"),
           })
           .parse(await readJsonObject(req));
         const ext = validateUpload(b.name, b.size, b.mime, b.duration);
@@ -282,6 +484,8 @@ async function handle(
               mime_type: b.mime,
               bytes: b.size,
               duration_seconds: b.duration,
+              ...(b.language_mode !== "en" ? { language_mode: b.language_mode } : {}),
+              ...(b.output_language !== "en" ? { output_language: b.output_language } : {}),
             })
             .select()
             .single(),
@@ -296,7 +500,7 @@ async function handle(
       const retryCleanup = method === "POST" && path.length === 3 && path[2] === "cleanup";
       const m = await scopedMeeting(ctx, id, retryCleanup);
       if (method === "GET" && path.length === 2) {
-        const [segments, versions, links, intakes] = await Promise.all([
+        const [segments, versions, linksQuery, intakes, projectRes] = await Promise.all([
           db
             .from("transcript_segments")
             .select("*")
@@ -310,11 +514,26 @@ async function handle(
           db
             .from("review_links")
             .select(
-              "id,version_id,expires_at,revoked_at,review_responses(name,decision,comments,created_at)",
+              "id,version_id,expires_at,revoked_at,review_responses(name,decision,comments,section_comments,created_at)",
             )
             .order("created_at", { ascending: false }),
           db.from("intake_responses").select("*").eq("project_id", m.project_id).order("created_at", { ascending: false }),
+          db.from("projects").select("template_id").eq("id", m.project_id).maybeSingle(),
         ]);
+        const links = linksQuery.error && isMissingSchemaError(linksQuery.error)
+          ? checked(
+              await db
+                .from("review_links")
+                .select(
+                  "id,version_id,expires_at,revoked_at,review_responses(name,decision,comments,created_at)",
+                )
+                .order("created_at", { ascending: false }),
+            )
+          : checked(linksQuery);
+        const projectTemplateId =
+          projectRes.error && isMissingSchemaError(projectRes.error)
+            ? null
+            : ((checked(projectRes) as { template_id?: string | null } | null)?.template_id ?? null);
         let recordingUrl = null;
         if (
           m.recording_path &&
@@ -330,12 +549,13 @@ async function handle(
           meeting: m,
           segments: checked(segments),
           versions: checked(versions),
-          links: checked(links).filter((l) =>
+          links: links.filter((l) =>
             checked(versions).some((v) => v.id === l.version_id),
           ),
           recordingUrl,
           isAdmin: ctx.isAdmin,
           intakes: checked(intakes),
+          projectTemplateId,
         });
       }
       if (
@@ -344,8 +564,24 @@ async function handle(
       ) {
         const kind = path[2] === "generate" ? "generate" : "transcribe";
         const generationInput = kind === "generate"
-          ? z.object({ intakeId: idSchema.nullable().optional() }).parse(await readJsonObject(req))
+          ? z.object({
+              intakeId: idSchema.nullable().optional(),
+              templateId: idSchema.nullable().optional(),
+            }).parse(await readJsonObject(req))
           : null;
+        let resolvedTemplateId: string | null = generationInput?.templateId ?? null;
+        if (kind === "generate" && generationInput?.templateId === undefined) {
+          const projectRes = await db
+            .from("projects")
+            .select("template_id")
+            .eq("id", m.project_id)
+            .maybeSingle();
+          if (!projectRes.error) {
+            resolvedTemplateId = (projectRes.data as { template_id?: string | null } | null)?.template_id ?? null;
+          } else if (!isMissingSchemaError(projectRes.error)) {
+            throw new Error(projectRes.error.message);
+          }
+        }
         env(
           kind === "generate" ? generationApiKeyName() : "ASSEMBLYAI_API_KEY",
         );
@@ -369,7 +605,12 @@ async function handle(
           await adminDb().rpc(kind === "generate" ? "claim_generation" : "claim_run", {
             p_org: organization_id,
             p_meeting: id,
-            ...(kind === "generate" ? { p_intake: generationInput?.intakeId || null } : { p_kind: kind }),
+            ...(kind === "generate"
+              ? {
+                  p_intake: generationInput?.intakeId || null,
+                  ...(resolvedTemplateId ? { p_template: resolvedTemplateId } : {}),
+                }
+              : { p_kind: kind }),
           }),
         );
         if (run.kind !== kind)
@@ -553,7 +794,66 @@ async function handle(
               .eq("id", idSchema.parse(req.nextUrl.searchParams.get("version")))
               .single(),
           );
-          if (format === "brief") {
+          if (format === "pdf") {
+            const [projectRes, brandingRes, reviewLinksRes] = await Promise.all([
+              db.from("projects").select("name").eq("id", m.project_id).maybeSingle(),
+              db
+                .from("workspace_branding")
+                .select("display_name,logo_url,accent_color,footer_note")
+                .eq("organization_id", organization_id)
+                .maybeSingle(),
+              db
+                .from("review_links")
+                .select("review_responses(decision,name,comments,section_comments,created_at)")
+                .eq("version_id", v.id)
+                .order("created_at", { ascending: false }),
+            ]);
+            const projectName = (checked(projectRes) as { name?: string } | null)?.name;
+            const branding = brandingRes.error
+              ? isMissingSchemaError(brandingRes.error)
+                ? null
+                : checked(brandingRes)
+              : (brandingRes.data as WorkspaceBranding | null);
+            let linksData: {
+              review_responses: {
+                decision: string;
+                name: string;
+                comments: string;
+                section_comments?: SectionComment[];
+                created_at: string;
+              }[];
+            }[] = [];
+            if (reviewLinksRes.error && isMissingSchemaError(reviewLinksRes.error)) {
+              linksData = checked(
+                await db
+                  .from("review_links")
+                  .select("review_responses(decision,name,comments,created_at)")
+                  .eq("version_id", v.id)
+                  .order("created_at", { ascending: false }),
+              ) as typeof linksData;
+            } else {
+              linksData = checked(reviewLinksRes) as typeof linksData;
+            }
+            const responses = linksData.flatMap((l) => l.review_responses || []);
+            const approval =
+              responses.find((r) => r.decision === "approved") || responses[0] || null;
+            const pdf = await renderBriefPdf({
+              title: m.title,
+              projectName,
+              versionId: v.id,
+              versionDate: v.created_at,
+              brief: v.content.brief,
+              branding,
+              approval,
+            });
+            return new NextResponse(Buffer.from(pdf), {
+              headers: {
+                "Content-Type": "application/pdf",
+                "Content-Disposition": 'attachment; filename="brief.pdf"',
+                "Cache-Control": "no-store",
+              },
+            });
+          } else if (format === "brief") {
             text = briefMarkdown(v.content.brief);
             filename = "brief.md";
             mime = "text/markdown";

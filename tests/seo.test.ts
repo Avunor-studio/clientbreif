@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { getSiteConfig, publicMetadata, publicPageSchema, publicPaths } from "../src/lib/seo";
 import robots from "../src/app/robots";
 import sitemap from "../src/app/sitemap";
+import { GET as getLlmsTxt } from "../src/app/llms.txt/route";
+import { GET as getLlmsFullTxt } from "../src/app/llms-full.txt/route";
+import { GET as getPricingMd } from "../src/app/pricing.md/route";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -87,5 +90,60 @@ describe("public-site indexing boundary", () => {
         screenshot: "https://clientbrief.example/images/clientbrief-meeting-workspace.jpg",
       }),
     ]));
+  });
+
+  it("emits Organization, BreadcrumbList, HowTo, FAQPage, and pricing Offer JSON-LD", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("VERCEL_ENV", "production");
+    vi.stubEnv("SITE_URL", "https://clientbrief.example");
+    vi.stubEnv("SITE_INDEXABLE", "true");
+
+    const howItWorks = publicPageSchema("/how-it-works", "How it works", "Six steps", {
+      breadcrumbName: "How it works",
+      steps: [{ title: "Upload", text: "Upload a call" }],
+    });
+    expect(howItWorks["@graph"]).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ "@type": "Organization", name: "ClientBrief" }),
+        expect.objectContaining({ "@type": "BreadcrumbList" }),
+        expect.objectContaining({ "@type": "HowTo" }),
+      ]),
+    );
+
+    const pricing = publicPageSchema("/pricing", "Pricing", "US$29/mo", {
+      breadcrumbName: "Pricing",
+      pricingOffer: true,
+      faqs: [["How much?", "US$29 per workspace per month."]],
+    });
+    expect(pricing["@graph"]).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          "@type": "SoftwareApplication",
+          offers: expect.objectContaining({ price: "29", priceCurrency: "USD" }),
+        }),
+        expect.objectContaining({ "@type": "FAQPage" }),
+      ]),
+    );
+  });
+
+  it("serves machine-readable llms.txt, llms-full.txt, and pricing.md for AI engines", async () => {
+    vi.stubEnv("SITE_URL", "https://clientbrief.example");
+
+    const llms = getLlmsTxt();
+    expect(llms.status).toBe(200);
+    expect(llms.headers.get("content-type")).toContain("text/markdown");
+    const llmsText = await llms.text();
+    expect(llmsText).toContain("# ClientBrief");
+    expect(llmsText).toContain("https://clientbrief.example/pricing.md");
+
+    const llmsFull = getLlmsFullTxt();
+    expect(llmsFull.status).toBe(200);
+    expect(await llmsFull.text()).toContain("How ClientBrief Works");
+
+    const pricingMd = getPricingMd();
+    expect(pricingMd.status).toBe(200);
+    const pricingText = await pricingMd.text();
+    expect(pricingText).toContain("US$29 per workspace per month");
+    expect(pricingText).toContain("14-day free trial");
   });
 });

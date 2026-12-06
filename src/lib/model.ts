@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { intakeRefSchema, validateIntakeRefs, type IntakeResponse } from "./intake-model";
+import type { BriefSectionDef } from "./template-model";
 export const idSchema = z.string().uuid();
 export const evidenceSchema = z.object({
   text: z.string().min(1).max(5000),
@@ -15,12 +16,19 @@ export const taskSchema = evidenceSchema.safeExtend({
     .nullable(),
   completed: z.boolean(),
 });
+export type Task = z.infer<typeof taskSchema>;
+export const customSectionSchema = z.object({
+  key: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/),
+  label: z.string().min(1).max(120),
+  items: z.array(evidenceSchema).max(50),
+});
 export const outputSchema = z.object({
   brief: z.object({
     overview: z.string().max(10000),
     scope: z.array(evidenceSchema).max(100),
     deliverables: z.array(evidenceSchema).max(100),
     requirements: z.array(evidenceSchema).max(100),
+    customSections: z.array(customSectionSchema).max(6).optional(),
     openQuestions: z.array(z.string().max(2000)).max(50),
   }),
   decisions: z.array(evidenceSchema).max(100),
@@ -54,6 +62,20 @@ export const generationSchema = z.object({
   ),
   followUp: z.string(),
 });
+export function buildGenerationSchema(customSections: BriefSectionDef[] = []) {
+  if (!customSections.length) return generationSchema;
+  return generationSchema.extend({
+    brief: generationSchema.shape.brief.extend({
+      customSections: z.array(
+        z.object({
+          key: z.string(),
+          label: z.string(),
+          items: z.array(generationEvidence),
+        }),
+      ),
+    }),
+  });
+}
 export type Segment = {
   id: string;
   speaker: string;
@@ -75,6 +97,9 @@ export type Meeting = {
   transcript_revision: number;
   provider_id: string | null;
   duration_seconds: number | null;
+  language_mode?: "en" | "auto";
+  detected_language?: string | null;
+  output_language?: "en" | "source";
   created_at: string;
 };
 export type Version = {
@@ -86,10 +111,12 @@ export type Version = {
 };
 export function validateReferences(output: Output, segments: Segment[], intakes: IntakeResponse[] = []) {
   const ids = new Set(segments.map((s) => s.id));
+  const customItems = (output.brief.customSections || []).flatMap((section) => section.items);
   const items = [
     ...output.brief.scope,
     ...output.brief.deliverables,
     ...output.brief.requirements,
+    ...customItems,
     ...output.decisions,
     ...output.tasks,
   ];
@@ -143,6 +170,11 @@ export function briefMarkdown(brief: Output["brief"]) {
       `\n## ${k[0].toUpperCase() + k.slice(1)}`,
       ...brief[k].map((i) => `- ${i.text}`),
     ]),
+    ...(brief.customSections || []).flatMap((section) =>
+      section.items.length
+        ? [`\n## ${section.label}`, ...section.items.map((i) => `- ${i.text}`)]
+        : [],
+    ),
     "\n## Open questions",
     ...brief.openQuestions.map((q) => `- ${q}`),
   ].join("\n");

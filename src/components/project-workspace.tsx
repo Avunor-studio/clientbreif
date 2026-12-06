@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowUpRight, ClipboardList, Copy, FileDiff, Plus, RefreshCw } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, ClipboardList, Copy, Download, FileDiff, Plus, RefreshCw, Search, Sparkles } from "lucide-react";
 import { Button } from "./ui/button";
 import { api } from "@/lib/browser-api";
 import { intakeFields, intakeLabels, type IntakeResponse, type IntakePrep } from "@/lib/intake-model";
@@ -29,12 +29,42 @@ function useUnsaved(dirty: boolean) {
     return () => { window.removeEventListener("beforeunload", warn); document.removeEventListener("click", click, true); };
   }, [dirty]);
 }
+type MemoryMatch = {
+  kind: "transcript" | "brief" | "decision" | "task" | "intake";
+  id: string;
+  meetingId?: string;
+  meetingTitle?: string;
+  versionId?: string;
+  segmentId?: string;
+  intakeId?: string;
+  timestampMs?: number;
+  title: string;
+  excerpt: string;
+};
+type MemoryAnswer = {
+  answer: string;
+  citations: {
+    kind: string;
+    sourceId: string;
+    quote: string;
+    label: string;
+    meetingId?: string;
+    segmentId?: string;
+    versionId?: string;
+  }[];
+  unansweredGaps: string[];
+};
+
 export function ProjectWorkspace({ id }: { id: string }) {
   const [data, setData] = useState<ProjectDetail | null>(null);
-  const [tab, setTab] = useState<"intake" | "scope">("intake");
+  const [tab, setTab] = useState<"intake" | "scope" | "memory">("intake");
   const [error, setError] = useState(""); const [notice, setNotice] = useState(""); const [busy, setBusy] = useState(false);
   const [shareUrl, setShareUrl] = useState(""); const [intakeId, setIntakeId] = useState("");
   const [baselineId, setBaselineId] = useState(""); const [meetingId, setMeetingId] = useState(""); const [runId, setRunId] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<MemoryMatch[] | null>(null);
+  const [askQuestion, setAskQuestion] = useState("");
+  const [askResult, setAskResult] = useState<MemoryAnswer | null>(null);
   const dirtyReviews = useRef(new Set<string>());
   const [hasDirtyReviews, setHasDirtyReviews] = useState(false);
   const trackDirty = useCallback((changeId: string, dirty: boolean) => {
@@ -86,7 +116,12 @@ export function ProjectWorkspace({ id }: { id: string }) {
   return <div className="stack project-workspace">
     <Link className="row muted small" href="/app/projects"><ArrowLeft size={14} /> Clients & projects</Link>
     <div className="page-title"><span className="eyebrow">PROJECT WORKSPACE</span><h1>{data.project.name}</h1><p className="muted">{data.project.description || "From the first enquiry to the next scope decision."}</p></div>
-    <div className="project-feature-nav"><Button variant="ghost" aria-pressed={tab === "intake"} onClick={() => setTab("intake")}><ClipboardList size={17} /> Client intake</Button><Button variant="ghost" aria-pressed={tab === "scope"} onClick={() => setTab("scope")}><FileDiff size={17} /> Scope changes</Button><Button variant="ghost" disabled={busy} onClick={() => void action(load)}><RefreshCw size={15} /> Refresh</Button></div>
+    <div className="project-feature-nav">
+      <Button variant="ghost" aria-pressed={tab === "intake"} onClick={() => setTab("intake")}><ClipboardList size={17} /> Client intake</Button>
+      <Button variant="ghost" aria-pressed={tab === "scope"} onClick={() => setTab("scope")}><FileDiff size={17} /> Scope changes</Button>
+      <Button variant="ghost" aria-pressed={tab === "memory"} onClick={() => setTab("memory")}><Search size={17} /> Memory &amp; search</Button>
+      <Button variant="ghost" disabled={busy} onClick={() => void action(load)}><RefreshCw size={15} /> Refresh</Button>
+    </div>
     {error && <p className="notice error" role="alert">{error}</p>}{notice && <p className="notice" role="status">{notice}</p>}
     {/* Keep forms mounted across tab switches so unsaved agency notes are preserved. */}
     <div hidden={tab !== "intake"} className="stack">
@@ -97,7 +132,7 @@ export function ProjectWorkspace({ id }: { id: string }) {
         {data.links.length > 0 && <details><summary>Manage intake links ({data.links.length})</summary><div className="stack">{data.links.map((link) => { const submitted = data.intakes.some((i) => i.link_id === link.id); const activeLink = !link.revoked_at && Date.parse(link.expires_at) > Date.now(); return <div className="list-item row between" key={link.id}><div><strong>{submitted ? "Submitted" : link.revoked_at ? "Revoked" : activeLink ? "Awaiting answers" : "Expired"}</strong><p className="muted small">Created {new Date(link.created_at).toLocaleString()} · Expires {new Date(link.expires_at).toLocaleDateString()}</p></div>{data.isAdmin && activeLink && <Button variant="ghost" disabled={busy} onClick={() => void action(async () => { await api(`projects/${id}/intake-links/${link.id}`, "DELETE"); setShareUrl(""); await load(); })}>Revoke link</Button>}</div>; })}</div></details>}
       </section>
       {!intake ? <section className="card empty"><ClipboardList size={30} /><h2>Client context starts here.</h2><p className="muted">Create a link, send it to your client, then refresh to see their answers.</p></section>
-      : <div className="project-feature-grid"><section className="card stack"><span className="eyebrow">02 / CLIENT ANSWERS</span><label className="label">Submission<select value={intakeId} onChange={(e) => setIntakeId(e.target.value)}>{data.intakes.map((i) => <option key={i.id} value={i.id}>{i.name} · {new Date(i.created_at).toLocaleString()}</option>)}</select></label><p className="small muted">{intake.name} · {intake.email}<br />Self-reported details. Client requests are not approved commitments.</p><dl className="intake-answers">{intakeFields.map((field) => <div key={field}><dt>{intakeLabels[field]}</dt><dd>{intake.answers[field] || <span className="muted">Not provided</span>}</dd></div>)}</dl><p className="notice small">To include these answers in a brief, open a project meeting and choose this submission under “Intake context”. Source labels will distinguish intake answers from the recording.</p></section>
+      : <div className="project-feature-grid"><section className="card stack"><span className="eyebrow">02 / CLIENT ANSWERS</span><label className="label">Submission<select value={intakeId} onChange={(e) => setIntakeId(e.target.value)}>{data.intakes.map((i) => <option key={i.id} value={i.id}>{i.name} · {new Date(i.created_at).toLocaleString()}</option>)}</select></label><p className="small muted">{intake.name} · {intake.email}<br />Self-reported details. Client requests are not approved commitments.</p><dl className="intake-answers">{intakeFields.map((field) => <div key={field}><dt>{intakeLabels[field]}</dt><dd>{intake.answers[field] || <span className="muted">Not provided</span>}</dd></div>)}{Object.entries(intake.custom_answers || {}).map(([key, value]) => <div key={`custom:${key}`}><dt>{key.replaceAll("_", " ")}</dt><dd>{value || <span className="muted">Not provided</span>}</dd></div>)}</dl><p className="notice small">To include these answers in a brief, open a project meeting and choose this submission under “Intake context”. Source labels will distinguish intake answers from the recording.</p></section>
         <section className="card stack"><span className="eyebrow">03 / PREPARE THE CALL</span><h2>Go in with better questions.</h2><p className="muted small">Draft an agenda and questions from this submission. Review them before the call.</p><Button disabled={busy || prepRun?.status === "active" || !!prep} onClick={() => void action(async () => { await api(`projects/${id}/prepare`, "POST", { intakeId }); await load(); })}>{prepRun?.status === "active" ? "Preparing agenda…" : prep ? "Agenda ready" : prepRun?.status === "failed" ? "Retry agenda" : "Draft discovery agenda"}</Button>{prepRun?.error && <p className="notice error">{prepRun.error}</p>}
           {prep && <><ol className="prep-agenda">{prep.agenda.map((item, index) => <li key={index}><h3>{item.topic}</h3><p>{item.purpose}</p><span className="small muted">Intake: {item.fields.map((f) => intakeLabels[f]).join(" · ")}</span></li>)}</ol><h3>Questions to clarify</h3><ul className="prep-questions">{prep.questions.map((q, i) => <li key={i}>{q.question}<span className="small muted"> — {intakeLabels[q.field]}</span></li>)}</ul><Button variant="outline" onClick={() => void action(async () => { await navigator.clipboard.writeText([...prep.agenda.map((a, i) => `${i + 1}. ${a.topic}\n${a.purpose}`), "Questions", ...prep.questions.map((q) => `- ${q.question}`)].join("\n\n")); setNotice("Discovery agenda copied."); })}><Copy size={14} /> Copy agenda</Button></>}
         </section></div>}
@@ -106,9 +141,160 @@ export function ProjectWorkspace({ id }: { id: string }) {
       <section className="card stack"><span className="eyebrow">01 / COMPARE WITH WHAT WAS APPROVED</span><h2>Spot a change before it becomes extra work.</h2><p className="muted">Compare a later meeting with an exact approved brief. Suggestions need your review. Fees and schedule impacts are left for your team to assess.</p>
         {!data.baselines.length ? <p className="notice">Share a saved brief and receive client approval first. That approved version becomes the comparison baseline.</p> : <><div className="grid2"><label className="label">Approved brief<select value={baselineId} onChange={(e) => { setBaselineId(e.target.value); setMeetingId(""); }}>{data.baselines.map((v) => <option value={v.id} key={v.id}>{data.meetings.find((m) => m.id === v.meeting_id)?.title} · {new Date(v.created_at).toLocaleString()} · {v.id.slice(0, 8)}</option>)}</select></label><label className="label">Meeting to compare<select value={meetingId} onChange={(e) => setMeetingId(e.target.value)}><option value="">Choose a meeting with a saved transcript</option>{data.meetings.filter((m) => m.transcript_revision > 0 && m.id !== baseline?.meeting_id).map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}</select></label></div><div className="row"><Button disabled={busy || !meetingId || !baselineId} onClick={() => void action(startComparison)}><FileDiff size={15} /> Check for scope changes</Button><span className="small muted">Saved transcript only · repeated checks reuse the same result</span></div>{baseline && <details><summary>View selected approved scope</summary><p>{baseline.content.brief.overview}</p>{(["scope", "deliverables", "requirements"] as const).map((field) => <section key={field}><h3>{field}</h3><ul>{baseline.content.brief[field].map((item, i) => <li key={i}>{item.text}</li>)}</ul></section>)}<Link className="text-link" href={`/app/meetings/${baseline.meeting_id}?version=${baseline.id}`}>Open approved version ↗</Link></details>}</>}
       </section>
-      {scopeRuns.length > 0 && <section className="stack"><div className="card stack"><label className="label">Comparison history<select value={currentRun?.id || ""} onChange={(e) => { if (canChangeComparison()) setRunId(e.target.value); }}>{scopeRuns.map((r) => <option key={r.id} value={r.id}>{data.meetings.find((m) => m.id === r.meeting_id)?.title || "Meeting"} · {new Date(r.created_at).toLocaleString()} · {r.status}</option>)}</select></label>{currentRun?.status === "active" && <p role="status">Comparing the saved transcript with the approved brief… You can leave this page while it runs.</p>}{currentRun?.error && <p className="notice error" role="alert">{currentRun.error}</p>}{["failed", "cancelled"].includes(currentRun?.status || "") && <Button variant="outline" disabled={busy} onClick={() => void action(async () => { const result = await api<{ runId: string }>(`projects/${id}/scope-check`, "POST", { baselineId: currentRun?.baseline_version_id, meetingId: currentRun?.meeting_id }); setRunId(result.runId); await load(); })}>Retry comparison using current transcript</Button>}{stale && <p className="notice">The transcript has changed since this comparison. Evidence below is a saved snapshot. Run a new comparison before acting on these suggestions.</p>}{currentRun?.status === "completed" && !changes.length && <p className="notice">No scope changes were identified. Review the meeting if you expected a change; AI can miss details.</p>}{confirmed.length > 0 && <div className="row between"><p className="small muted">{confirmed.length} confirmed by your agency · draft uses saved reviews · client approval still required</p><Button variant="outline" disabled={stale || busy} onClick={() => void action(async () => { await navigator.clipboard.writeText(changeRequestMarkdown(data.project.name, changes)); setNotice("Change-request draft copied. Review and send it manually."); })}><Copy size={14} /> Copy change-request draft</Button></div>}</div>
+      {scopeRuns.length > 0 && <section className="stack"><div className="card stack"><label className="label">Comparison history<select value={currentRun?.id || ""} onChange={(e) => { if (canChangeComparison()) setRunId(e.target.value); }}>{scopeRuns.map((r) => <option key={r.id} value={r.id}>{data.meetings.find((m) => m.id === r.meeting_id)?.title || "Meeting"} · {new Date(r.created_at).toLocaleString()} · {r.status}</option>)}</select></label>{currentRun?.status === "active" && <p role="status">Comparing the saved transcript with the approved brief… You can leave this page while it runs.</p>}{currentRun?.error && <p className="notice error" role="alert">{currentRun.error}</p>}{["failed", "cancelled"].includes(currentRun?.status || "") && <Button variant="outline" disabled={busy} onClick={() => void action(async () => { const result = await api<{ runId: string }>(`projects/${id}/scope-check`, "POST", { baselineId: currentRun?.baseline_version_id, meetingId: currentRun?.meeting_id }); setRunId(result.runId); await load(); })}>Retry comparison using current transcript</Button>}{stale && <p className="notice">The transcript has changed since this comparison. Evidence below is a saved snapshot. Run a new comparison before acting on these suggestions.</p>}{currentRun?.status === "completed" && !changes.length && <p className="notice">No scope changes were identified. Review the meeting if you expected a change; AI can miss details.</p>}{confirmed.length > 0 && currentRun && <div className="row between"><p className="small muted">{confirmed.length} confirmed by your agency · draft uses saved reviews · client approval still required</p><div className="row"><a className="btn btn-outline" download href={`/api/projects/${id}/change-order-pdf?runId=${currentRun.id}`}><Download size={14} /> Change Order PDF</a><Button variant="outline" disabled={stale || busy} onClick={() => void action(async () => { await navigator.clipboard.writeText(changeRequestMarkdown(data.project.name, changes)); setNotice("Change-request draft copied. Review and send it manually."); })}><Copy size={14} /> Copy change-request draft</Button></div></div>}</div>
         {changes.map((change) => <ScopeReview key={`${change.id}:${change.revision}`} change={change} projectId={id} stale={Boolean(stale)} onSaved={load} onDirty={trackDirty} />)}
       </section>}
+    </div>
+    <div hidden={tab !== "memory"} className="stack">
+      <div className="project-feature-grid">
+        <section className="card stack">
+          <div>
+            <span className="eyebrow">01 / SEARCH ACROSS MEETINGS</span>
+            <h2>Find any decision, task, or quote.</h2>
+          </div>
+          <form
+            className="row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void action(async () => {
+                const res = await api<{ matches: MemoryMatch[] }>(
+                  `projects/${id}/search?q=${encodeURIComponent(searchQuery)}`,
+                );
+                setSearchResults(res.matches);
+              });
+            }}
+          >
+            <input
+              className="input"
+              style={{ flex: 1 }}
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search CMS, launch date, budget, speaker…"
+              aria-label="Search project memory"
+            />
+            <Button disabled={busy || !searchQuery.trim()}>
+              <Search size={14} /> Search
+            </Button>
+          </form>
+          {searchResults && (
+            <div className="memory-results stack">
+              {!searchResults.length ? (
+                <p className="notice">No matching transcripts, briefs, tasks, or intakes found.</p>
+              ) : (
+                searchResults.map((hit) => (
+                  <div className="list-item stack" style={{ gap: 6 }} key={hit.id}>
+                    <div className="row between">
+                      <span className="badge">{hit.kind}</span>
+                      {hit.meetingId ? (
+                        <Link
+                          className="small text-link"
+                          href={
+                            hit.segmentId
+                              ? `/app/meetings/${hit.meetingId}?segment=${hit.segmentId}`
+                              : `/app/meetings/${hit.meetingId}?version=${hit.versionId || ""}`
+                          }
+                        >
+                          Open in meeting ↗
+                        </Link>
+                      ) : hit.intakeId ? (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => {
+                            setIntakeId(hit.intakeId!);
+                            setTab("intake");
+                          }}
+                        >
+                          View intake ↗
+                        </button>
+                      ) : null}
+                    </div>
+                    <strong>{hit.title}</strong>
+                    <p className="small muted">{hit.excerpt}</p>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </section>
+        <section className="card stack">
+          <div>
+            <span className="eyebrow">02 / ASK PROJECT MEMORY</span>
+            <h2>Cited answers from project history.</h2>
+          </div>
+          <p className="muted small">
+            Ask a question across all transcripts, briefs, decisions, tasks, and intake answers in this project.
+          </p>
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void action(async () => {
+                const res = await api<MemoryAnswer>(`projects/${id}/ask`, "POST", {
+                  question: askQuestion,
+                });
+                setAskResult(res);
+              });
+            }}
+          >
+            <textarea
+              className="textarea"
+              rows={3}
+              minLength={3}
+              maxLength={500}
+              required
+              value={askQuestion}
+              onChange={(e) => setAskQuestion(e.target.value)}
+              placeholder="e.g. What CMS or launch date did we agree on?"
+              aria-label="Ask project memory"
+            />
+            <Button disabled={busy || askQuestion.trim().length < 3}>
+              <Sparkles size={14} /> Ask project memory
+            </Button>
+          </form>
+          {askResult && (
+            <div className="memory-answer stack">
+              <p style={{ whiteSpace: "pre-wrap" }}>{askResult.answer}</p>
+              {askResult.citations.length > 0 && (
+                <div className="stack" style={{ gap: 8 }}>
+                  <span className="eyebrow">VERIFIED SOURCES</span>
+                  {askResult.citations.map((c, idx) => (
+                    <blockquote key={idx} className="memory-citation">
+                      <div className="row between">
+                        <strong>{c.label}</strong>
+                        {c.meetingId && (
+                          <Link
+                            className="small text-link"
+                            href={
+                              c.segmentId
+                                ? `/app/meetings/${c.meetingId}?segment=${c.segmentId}`
+                                : `/app/meetings/${c.meetingId}?version=${c.versionId || ""}`
+                            }
+                          >
+                            Open ↗
+                          </Link>
+                        )}
+                      </div>
+                      <p className="small muted">“{c.quote}”</p>
+                    </blockquote>
+                  ))}
+                </div>
+              )}
+              {askResult.unansweredGaps.length > 0 && (
+                <div className="notice small">
+                  <strong>Missing from records:</strong>
+                  <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                    {askResult.unansweredGaps.map((gap, idx) => (
+                      <li key={idx}>{gap}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      </div>
     </div>
   </div>;
 }

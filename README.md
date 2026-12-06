@@ -164,3 +164,5 @@ npx vitest run tests/live-project-features.test.ts
 1. **Client review notifications.** When a client approves a brief or requests changes, save the response and use a Supabase Edge Function to email the agency's designated project contact. Include the decision and a link to the signed-in meeting workspace. Keep the email provider key in Supabase function secrets and use the saved response ID to prevent duplicate emails on retry.
 2. **Pending approval digest.** Use Supabase Cron to send agency admins a weekday summary of briefs still awaiting review.
 3. **Slack notifications.** Let each agency connect a channel to receive approval and change-request updates.
+
+See [docs/future-features.md](docs/future-features.md) for the full future feature list across approvals & notifications, meeting workflows, client portal polish, and integrations.

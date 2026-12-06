@@ -43,6 +43,8 @@ export function UploadMeeting({ data }: { data: Bootstrap }) {
   const [stage, setStage] = useState("");
   const [meeting, setMeeting] = useState<Meeting | null>(null);
   const [uploaded, setUploaded] = useState(false);
+  const [languageMode, setLanguageMode] = useState<"en" | "auto">("en");
+  const [outputLanguage, setOutputLanguage] = useState<"en" | "source">("en");
   const tus = useRef<TusUpload | null>(null);
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -65,6 +67,8 @@ export function UploadMeeting({ data }: { data: Bootstrap }) {
           mime: file.type,
           duration: d,
           consent: fields.get("consent") === "on",
+          language_mode: languageMode,
+          output_language: outputLanguage,
         });
         setMeeting(m);
       }
@@ -193,9 +197,36 @@ export function UploadMeeting({ data }: { data: Bootstrap }) {
             </p>
           )}
         </div>
+        <div className="form-grid">
+          <label className="label">
+            Spoken language
+            <select
+              name="language_mode"
+              disabled={busy || !!meeting}
+              value={languageMode}
+              onChange={(e) => setLanguageMode(e.target.value as "en" | "auto")}
+            >
+              <option value="en">English (faster, fixed)</option>
+              <option value="auto">Auto-detect language</option>
+            </select>
+          </label>
+          <label className="label">
+            Brief output language
+            <select
+              name="output_language"
+              disabled={busy || !!meeting}
+              value={outputLanguage}
+              onChange={(e) => setOutputLanguage(e.target.value as "en" | "source")}
+            >
+              <option value="en">English (translate if non-English)</option>
+              <option value="source">Match spoken language</option>
+            </select>
+          </label>
+        </div>
         <p className="notice">
-          English recordings only for this pilot. Video processing uses spoken
-          audio, not visual content.
+          {languageMode === "auto"
+            ? "AssemblyAI automatic language detection will identify the spoken language. Video processing uses spoken audio, not visual content."
+            : "English transcription selected. Switch Spoken language to Auto-detect for non-English calls. Video processing uses spoken audio, not visual content."}
         </p>
         <label className="check">
           <input

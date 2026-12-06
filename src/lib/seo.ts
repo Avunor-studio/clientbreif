@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 export const publicPaths = ["/", "/how-it-works", "/for-agencies", "/pricing"] as const;
+export const SITE_LAST_UPDATED = "2026-12-03";
 const workspaceImage = "/images/clientbrief-meeting-workspace.jpg";
 export const privatePaths = [
   "/app",
@@ -11,6 +12,13 @@ export const privatePaths = [
   "/sign-in",
   "/sign-up",
 ];
+
+export type PublicSchemaOptions = {
+  breadcrumbName?: string;
+  faqs?: readonly (readonly [string, string])[];
+  steps?: readonly { title: string; text: string }[];
+  pricingOffer?: boolean;
+};
 
 export function getSiteConfig(
   env: Record<string, string | undefined> = process.env,
@@ -96,33 +104,89 @@ export function publicPageSchema(
   path: string,
   title: string,
   description: string,
+  options: PublicSchemaOptions = {},
 ) {
   const { origin } = getSiteConfig();
+  const pageUrl = origin ? new URL(path, origin).href : undefined;
+  const appOffer = {
+    "@type": "Offer",
+    name: "Agency Workspace",
+    price: "29",
+    priceCurrency: "USD",
+    availability: "https://schema.org/InStock",
+    priceSpecification: {
+      "@type": "UnitPriceSpecification",
+      price: "29",
+      priceCurrency: "USD",
+      unitText: "MONTH",
+    },
+    description:
+      "Monthly agency workspace plan including a 14-day, 60-minute free trial.",
+  };
+
   return {
     "@context": "https://schema.org",
     "@graph": [
       {
+        "@type": "Organization",
+        name: "ClientBrief",
+        alternateName: "Avunor Studio",
+        email: "mailto:avunorstudio@gmail.com",
+        logo: origin
+          ? new URL("/images/clientbrief-icon.png", origin).href
+          : "/images/clientbrief-icon.png",
+        ...(origin ? { "@id": `${origin}/#organization`, url: origin } : {}),
+      },
+      {
         "@type": "WebSite",
         name: "ClientBrief",
         inLanguage: "en",
-        ...(origin ? { "@id": `${origin}/#website`, url: origin } : {}),
+        ...(origin
+          ? {
+              "@id": `${origin}/#website`,
+              url: origin,
+              publisher: { "@id": `${origin}/#organization` },
+            }
+          : {}),
       },
       {
         "@type": "WebPage",
         name: title,
         description,
         inLanguage: "en",
-        ...(origin
+        dateModified: SITE_LAST_UPDATED,
+        ...(pageUrl
           ? {
-              url: new URL(path, origin).href,
+              url: pageUrl,
               isPartOf: { "@id": `${origin}/#website` },
             }
           : {}),
       },
-      ...(path === "/"
+      ...(path !== "/" && options.breadcrumbName
         ? [
             {
-              "@type": "WebApplication",
+              "@type": "BreadcrumbList",
+              itemListElement: [
+                {
+                  "@type": "ListItem",
+                  position: 1,
+                  name: "Home",
+                  item: origin ? new URL("/", origin).href : "/",
+                },
+                {
+                  "@type": "ListItem",
+                  position: 2,
+                  name: options.breadcrumbName,
+                  item: pageUrl || path,
+                },
+              ],
+            },
+          ]
+        : []),
+      ...(path === "/" || options.pricingOffer
+        ? [
+            {
+              "@type": path === "/" ? "WebApplication" : "SoftwareApplication",
               name: "ClientBrief",
               applicationCategory: "BusinessApplication",
               operatingSystem: "Web",
@@ -130,12 +194,52 @@ export function publicPageSchema(
               screenshot: origin
                 ? new URL(workspaceImage, origin).href
                 : workspaceImage,
+              offers: appOffer,
               featureList: [
-                "English meeting transcription with speakers and timestamps",
-                "Editable project briefs, decisions, action items, and follow-up drafts",
-                "Version-specific client approvals and change requests",
+                "Multi-language and English meeting transcription with speaker labels and timestamps",
+                "Source-cited project briefs, decisions, action items, and follow-up drafts",
+                "Version diffing and cross-meeting project memory search",
+                "Custom agency brief and intake templates",
+                "White-label client portals, section-level comments, and branded PDF exports",
+                "Scope-change detection against approved brief baselines",
               ],
-              ...(origin ? { "@id": `${origin}/#app`, url: origin } : {}),
+              ...(origin
+                ? {
+                    "@id": `${origin}/#app`,
+                    url: origin,
+                    provider: { "@id": `${origin}/#organization` },
+                  }
+                : {}),
+            },
+          ]
+        : []),
+      ...(options.steps?.length
+        ? [
+            {
+              "@type": "HowTo",
+              name: title,
+              description,
+              step: options.steps.map((step, index) => ({
+                "@type": "HowToStep",
+                position: index + 1,
+                name: step.title,
+                text: step.text,
+              })),
+            },
+          ]
+        : []),
+      ...(options.faqs?.length
+        ? [
+            {
+              "@type": "FAQPage",
+              mainEntity: options.faqs.map(([question, answer]) => ({
+                "@type": "Question",
+                name: question,
+                acceptedAnswer: {
+                  "@type": "Answer",
+                  text: answer,
+                },
+              })),
             },
           ]
         : []),

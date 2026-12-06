@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { missingConfig } from "@/lib/config";
 import { Setup } from "@/components/setup";
 import { Workspace } from "@/components/workspace";
+import { ClerkShell } from "@/components/clerk-shell";
 export const metadata: Metadata = privateMetadata;
 export default async function PrivateLayout({
   children,
@@ -16,5 +17,9 @@ export default async function PrivateLayout({
   const { userId, orgId } = await auth();
   if (!userId) redirect("/sign-in");
   if (!orgId) redirect("/onboarding");
-  return <Workspace>{children}</Workspace>;
+  return (
+    <ClerkShell>
+      <Workspace>{children}</Workspace>
+    </ClerkShell>
+  );
 }

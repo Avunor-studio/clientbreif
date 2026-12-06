@@ -15,49 +15,45 @@ import {
 import { publicMetadata } from "@/lib/seo";
 
 const title =
-  "How ClientBrief works — From meeting recording to client approval";
+  "How ClientBrief Works — Recording to Client Approval in 6 Steps";
 const description =
-  "Explore ClientBrief’s recording-to-brief workflow: upload, correct transcripts, generate editable outputs, save versions, and share a brief for client review.";
+  "See how ClientBrief turns multi-language or English client recordings and intake forms into cited project briefs, version diffs, branded PDFs, and revocable client approvals.";
 export const metadata = publicMetadata(title, description, "/how-it-works", [
   "meeting recording to project brief",
-  "searchable meeting transcript",
+  "multi-language meeting transcription",
   "client brief approval workflow",
+  "version diffing project briefs",
 ]);
 const steps = [
   {
-    title: "Give the conversation a home.",
-    text: "Create your agency workspace, add a client and project, then upload the recording. Your team’s meetings and outputs stay organized under the right project.",
-    detail: "MP3 · WAV · M4A · MP4 · WebM / Up to 250 MB and 60 minutes",
+    title: "Organize clients, templates, and recordings.",
+    text: "Create your agency workspace, assign an optional service-line template, send a pre-call intake link, and upload your call recording in English or auto-detected languages.",
+    detail: "MP3 · WAV · M4A · MP4 · WebM · Up to 250 MB and 60 minutes",
   },
   {
-    title: "Read what was actually said.",
-    text: "English transcription includes speaker labels and timestamps. Listen alongside the transcript, search the conversation, and correct names or wording. Save your corrections before generating outputs.",
-    detail:
-      "Click a timestamp to revisit the recording. Video transcription uses its spoken audio.",
+    title: "Verify speakers and jump to exact moments.",
+    text: "Search the conversation, click any timestamp citation to jump playback and highlight the exact transcript segment, and save speaker or text corrections before drafting.",
+    detail: "Supports English and AssemblyAI automatic language detection",
   },
   {
-    title: "Make a useful first draft.",
-    text: "Generate a project brief, decisions, action items, and follow-up email from the saved transcript. Extracted requirements, decisions, and tasks link back to source segments. Unstated task owners and deadlines stay empty.",
-    detail:
-      "AI drafts still need your review. Source references help you check the details.",
+    title: "Generate a source-cited first draft.",
+    text: "Generate a project brief, custom template sections, decisions, action items, and a follow-up draft in English or the detected spoken language. Every claim cites transcript segments or intake fields, while unstated owners and deadlines remain empty.",
+    detail: "AI drafts stay inside the workspace until your team reviews and saves",
   },
   {
-    title: "Edit it into your team’s words.",
-    text: "Review each output in its own tab. Refine the scope, correct a task, mark completed work, and explicitly save. Unsaved changes stay visible. Regenerating creates a new draft while earlier saved versions remain available.",
-    detail:
-      "A saved version is a specific record of the handoff, not a moving document.",
+    title: "Edit, compare versions, and search project memory.",
+    text: "Refine scope items and tasks, save immutable versions, and inspect inline word-level diffs between any two versions. Search across all meetings in a project or ask cited questions across project history.",
+    detail: "Every saved version preserves a clean audit trail",
   },
   {
-    title: "Ask the client to review the brief.",
-    text: "An agency administrator creates a seven-day review link for a saved brief version. The client enters their name and email, then approves or requests changes with comments. Recordings, transcripts, and internal tasks are excluded.",
-    detail:
-      "Responses apply to the shared version only. Reviewer details are self-reported, not verified signatures.",
+    title: "Collect white-labeled client approvals and section comments.",
+    text: "An agency admin generates a seven-day revocable link to an exact brief version. Clients see your agency name, logo, and accent color, leave section- or item-level comments, and approve or request changes without logging in.",
+    detail: "Recordings, transcripts, and internal tasks never leave the workspace",
   },
   {
-    title: "Take the work where it needs to go.",
-    text: "Download the transcript as text, the brief as Markdown, and tasks as CSV. Copy the follow-up email into your email app, check it, and send it yourself. Keep the project and saved briefs available for the next handoff.",
-    detail:
-      "Your team manages the final edits, task follow-through, and email delivery.",
+    title: "Export branded PDFs and catch scope creep early.",
+    text: "Download transcripts as TXT, briefs as Markdown or Branded PDF (with client sign-off records), and tasks as CSV. Compare follow-up calls against approved brief baselines to export Change Order PDFs.",
+    detail: "Turn verbal scope changes into documented change requests",
   },
 ];
 export default function HowItWorks() {
@@ -66,31 +62,26 @@ export default function HowItWorks() {
       path="/how-it-works"
       title={title}
       description={description}
+      schemaOptions={{ breadcrumbName: "How it works", steps }}
     >
       <section className="subpage-hero site-width">
-        <span className="eyebrow">HOW IT WORKS</span>
-        <h1>
-          From meeting recording
-          <br />
-          <em>to client approval.</em>
-        </h1>
+        <span className="eyebrow">How it works</span>
+        <h1>From meeting recording to client approval.</h1>
         <p>
-          Six deliberate steps, with room for your judgment.
-          <br />
-          Here’s what happens between the meeting and the work.
+          Six deliberate steps built around human review, source citations, and
+          immutable client sign-off.
         </p>
         <a href="#the-process" className="text-link">
-          Follow the process <ArrowDown size={16} />
+          Follow the process <ArrowDown size={16} aria-hidden="true" />
         </a>
+        <div>
+          <span className="subpage-meta">Updated December 2026</span>
+        </div>
       </section>
       <section className="process-layout site-width" id="the-process">
         <div className="process-intro">
-          <span className="eyebrow">THE WHOLE PROCESS</span>
-          <h2>
-            Built around
-            <br />
-            <em>a human review.</em>
-          </h2>
+          <span className="eyebrow">The complete workflow</span>
+          <h2>Built around human review.</h2>
           <BriefPreview compact />
         </div>
         <ol className="process-list">
@@ -110,70 +101,69 @@ export default function HowItWorks() {
         <div className="site-width marketing-section">
           <div className="section-heading">
             <div>
-              <span className="eyebrow">RECORDINGS & DATA</span>
-              <h2>
-                Know what you’re uploading.
-                <br />
-                <em>Know what you’re sharing.</em>
-              </h2>
+              <span className="eyebrow">Recordings &amp; data</span>
+              <h2>Know what you upload. Know what you share.</h2>
             </div>
             <p>
-              A few practical details to check before bringing a client
-              conversation into your workspace.
+              Practical security and retention controls before bringing client
+              conversations into your workspace.
             </p>
           </div>
           <div className="data-columns">
             <article>
-              <ShieldCheck size={22} />
+              <ShieldCheck size={22} aria-hidden="true" />
               <h3>Agency access</h3>
               <p>
-                Workspace membership controls access to client projects.
-                Administrators manage members, share links, and deletion.
-                Members can create meetings and edit project outputs.
+                Organization membership controls access to every client project.
+                Administrators manage branding, templates, members, share links,
+                and deletion. Members create meetings and edit project outputs.
               </p>
             </article>
             <article>
-              <FileText size={22} />
+              <FileText size={22} aria-hidden="true" />
               <h3>Recording processing</h3>
               <p>
-                Recordings are stored privately. External transcription and AI
-                providers process the recording or transcript to produce your
-                outputs. Review provider data terms before uploading
-                confidential information, including any free-tier data-use
-                terms.
+                Recordings stay in private tenant-isolated storage. External
+                transcription and AI providers process recordings or transcripts
+                to produce outputs; review provider terms before uploading
+                confidential data.
               </p>
             </article>
             <article>
-              <Download size={22} />
-              <h3>Retention & deletion</h3>
+              <Download size={22} aria-hidden="true" />
+              <h3>Retention &amp; deletion</h3>
               <p>
-                Recordings remain until explicitly deleted. Deleting only a
-                recording keeps the transcript and generated work. Full meeting
-                deletion revokes its links and removes associated work; cleanup
-                status and retries appear in settings.
+                Deleting only a recording removes playback while preserving
+                transcripts and saved briefs. Full meeting deletion immediately
+                revokes review links and queues provider and storage cleanup.
               </p>
             </article>
           </div>
           <div className="data-consent">
-            <Check size={17} />
+            <Check size={17} aria-hidden="true" />
             <p>
               Upload recordings only when you have permission to process them,
-              including participant consent where required. Review links are
-              revocable; anyone holding a valid link can submit a response.
+              including participant consent where required. Review and intake
+              links expire in seven days and can be revoked anytime.
             </p>
           </div>
         </div>
       </section>
       <section className="site-width capability-detail">
-        <h2>A focused first release.</h2>
+        <h2>Everything needed from discovery to sign-off.</h2>
         <p>
-          ClientBrief works with uploaded English recordings. Live meeting bots,
-          automatic email sending, billing, external task integrations, and
-          multilingual processing are outside this release.
+          ClientBrief covers pre-call intake, multi-language transcription,
+          custom templates, version diffs, project memory search, white-label
+          portals, branded PDFs, and scope-change tracking in one workspace.
         </p>
-        <Link href="/for-agencies" className="text-link">
-          See where it fits in your agency <ArrowUpRight size={16} />
-        </Link>
+        <div className="row" style={{ gap: 20 }}>
+          <Link href="/for-agencies" className="text-link">
+            See agency use cases <ArrowUpRight size={16} aria-hidden="true" />
+          </Link>
+          <Link href="/pricing" className="text-link">
+            View pricing <ArrowUpRight size={16} aria-hidden="true" />
+          </Link>
+        </div>
       </section>
       <WorkspaceCta />
     </MarketingLayout>

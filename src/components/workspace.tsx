@@ -34,7 +34,11 @@ import type { Meeting } from "@/lib/model";
 import { UploadMeeting } from "./upload-meeting";
 import { MeetingEditor } from "./meeting-editor";
 import { ProjectWorkspace } from "./project-workspace";
+import { PortalBrandingCard, WorkspaceTemplatesCard } from "./settings-customizations";
 import { WorkspaceResource, workspaceScopeKey } from "@/lib/workspace-resource";
+import type { WorkspaceBranding } from "@/lib/branding-model";
+import type { WorkspaceTemplate } from "@/lib/template-model";
+import type { SectionComment } from "@/lib/review-model";
 
 // Clerk's mounted account controls must not differ from their server placeholder.
 const WorkspaceAccount = dynamic(() => import("./workspace-account"), {
@@ -52,12 +56,14 @@ export type Project = {
   name: string;
   description: string;
   client_id: string;
+  template_id?: string | null;
 };
 type Response = {
   decision: string;
   created_at: string;
   name?: string;
   comments?: string;
+  section_comments?: SectionComment[];
 };
 export type ReviewLink = {
   id: string;
@@ -95,6 +101,8 @@ export type Bootstrap = {
     cleanup_error: string;
     deleted_at: string | null;
   }[];
+  branding: WorkspaceBranding | null;
+  templates: WorkspaceTemplate[];
   isAdmin: boolean;
   missing: string[];
   orgId: string;
@@ -271,7 +279,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
               ) : section === "new" ? (
                 <UploadMeeting data={data} />
               ) : section === "meetings" && path[1] ? (
-                <MeetingEditor key={path[1]} id={path[1]} />
+                <MeetingEditor key={path[1]} id={path[1]} templates={data.templates || []} />
               ) : section === "meetings" ? (
                 <>
                   <PageTitle
@@ -572,7 +580,10 @@ function Projects({
   ) {
     event.preventDefault();
     const form = event.currentTarget;
-    const fields = Object.fromEntries(new FormData(form));
+    const fields = Object.fromEntries(new FormData(form)) as Record<string, unknown>;
+    if (resource === "projects" && "template_id" in fields) {
+      fields.template_id = fields.template_id ? String(fields.template_id) : null;
+    }
     setBusy(true);
     setError("");
     try {
@@ -691,6 +702,27 @@ function Projects({
                   defaultValue={editProject?.description}
                 />
               </label>
+              {data.templates.length > 0 && (
+                <label className="label">
+                  Brief &amp; intake template <span className="muted">Optional</span>
+                  <select
+                    name="template_id"
+                    defaultValue={
+                      editProject
+                        ? editProject.template_id || ""
+                        : data.templates.find((t) => t.is_default)?.id || ""
+                    }
+                  >
+                    <option value="">Standard ClientBrief structure</option>
+                    {data.templates.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                        {t.is_default ? " (Default)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <div className="row">
                 <Button disabled={busy}>
                   {editProject ? "Save project" : "Create project"}
@@ -889,6 +921,17 @@ function Settings({
       <WorkspacePlan className="card">
         <CheckoutComingSoon />
       </WorkspacePlan>
+      <PortalBrandingCard
+        key={`${data.orgId}:${data.branding?.display_name || ""}:${data.branding?.accent_color || ""}:${data.branding?.logo_url || ""}:${data.branding?.footer_note || ""}`}
+        branding={data.branding}
+        isAdmin={data.isAdmin}
+        refresh={refresh}
+      />
+      <WorkspaceTemplatesCard
+        templates={data.templates || []}
+        isAdmin={data.isAdmin}
+        refresh={refresh}
+      />
       <div className="card">
         <h2>Recording usage</h2>
         <p>{allowance.limitSeconds / 60} shared recording minutes · {expired ? "Ended" : "Ends"} {end.toLocaleDateString()}</p>

@@ -4,10 +4,11 @@ import Link from "next/link";
 import {
   ArrowLeft,
   AudioLines,
-  Check,
   Copy,
   Download,
   FileCheck2,
+  FileDiff,
+  Globe,
   Play,
   RefreshCw,
   Save,
@@ -15,10 +16,13 @@ import {
 } from "lucide-react";
 import { Button } from "./ui/button";
 import { Status, type ReviewLink } from "./workspace";
+import { VersionDiffView } from "./version-diff-view";
 import { api } from "@/lib/browser-api";
 import { time } from "@/lib/utils";
 import type { Meeting, Output, Segment, Version } from "@/lib/model";
 import { intakeLabels, type IntakeRef, type IntakeResponse } from "@/lib/intake-model";
+import { languageLabel } from "@/lib/language-model";
+import type { WorkspaceTemplate } from "@/lib/template-model";
 type Detail = {
   meeting: Meeting;
   segments: Segment[];
@@ -27,10 +31,17 @@ type Detail = {
   recordingUrl: string | null;
   isAdmin: boolean;
   intakes: IntakeResponse[];
+  projectTemplateId?: string | null;
 };
 type Tab = "brief" | "decisions" | "tasks" | "followUp";
 type Evidence = { text: string; segmentIds: string[]; intakeRefs?: IntakeRef[] };
-export function MeetingEditor({ id }: { id: string }) {
+export function MeetingEditor({
+  id,
+  templates = [],
+}: {
+  id: string;
+  templates?: WorkspaceTemplate[];
+}) {
   const [data, setData] = useState<Detail | null>(null);
   const [segments, setSegments] = useState<Segment[]>([]);
   const [content, setContent] = useState<Output | null>(null);
@@ -45,6 +56,10 @@ export function MeetingEditor({ id }: { id: string }) {
   const [notice, setNotice] = useState("");
   const [shareUrl, setShareUrl] = useState("");
   const [intakeId, setIntakeId] = useState("");
+  const [templateId, setTemplateId] = useState<string | null>(null);
+  const [activeSegmentId, setActiveSegmentId] = useState("");
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareVersionId, setCompareVersionId] = useState("");
   const [deleteKind, setDeleteKind] = useState<"recording" | "meeting" | null>(
     null,
   );
@@ -65,6 +80,9 @@ export function MeetingEditor({ id }: { id: string }) {
             signedSource.current = { url: result.recordingUrl, at: Date.now() };
         } else signedSource.current = null;
         setData(result);
+        setTemplateId((current) =>
+          current === null ? result.projectTemplateId || "" : current,
+        );
         if (reset) {
           setSegments(result.segments);
           setRevision(result.meeting.transcript_revision);
@@ -97,10 +115,11 @@ export function MeetingEditor({ id }: { id: string }) {
     const segmentId = new URLSearchParams(window.location.search).get("segment");
     const segment = segments.find((s) => s.id === segmentId);
     if (segment) {
+      setActiveSegmentId(segment.id);
       playbackPosition.current = segment.start_ms / 1000;
       document.getElementById(`segment-${segment.id}`)?.scrollIntoView({ block: "nearest" });
     }
-  }, [segments.length]);
+  }, [segments]);
   useEffect(() => {
     const timer = setInterval(() => void load(), 5000);
     return () => clearInterval(timer);
@@ -145,7 +164,20 @@ export function MeetingEditor({ id }: { id: string }) {
   }
   function seek(segmentId: string) {
     const s = segments.find((s) => s.id === segmentId);
-    if (s && media.current) {
+    if (!s) return;
+    setActiveSegmentId(s.id);
+    if (
+      query &&
+      !`${s.text} ${s.speaker}`.toLowerCase().includes(query.toLowerCase())
+    ) {
+      setQuery("");
+    }
+    requestAnimationFrame(() => {
+      document
+        .getElementById(`segment-${s.id}`)
+        ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+    if (media.current && data?.recordingUrl) {
       media.current.currentTime = s.start_ms / 1000;
       void media.current.play().catch(() => {});
     }
@@ -157,14 +189,16 @@ export function MeetingEditor({ id }: { id: string }) {
           const s = segments.find((s) => s.id === sid);
           return (
             <button
-              className="timestamp"
+              className={`timestamp ${activeSegmentId === sid ? "active" : ""}`}
               type="button"
               key={sid}
-              disabled={!data?.recordingUrl}
+              disabled={!s}
               onClick={() => seek(sid)}
-              aria-label={`Play source at ${time(s?.start_ms || 0)}`}
+              title={data?.recordingUrl ? "Play recording and jump to transcript" : "Jump to transcript segment"}
+              aria-label={`Jump to ${s?.speaker || "source"} at ${time(s?.start_ms || 0)}`}
             >
               <Play size={10} style={{ display: "inline" }} />{" "}
+              {s?.speaker ? `${s.speaker} · ` : ""}
               {time(s?.start_ms || 0)}
             </button>
           );
@@ -217,6 +251,32 @@ export function MeetingEditor({ id }: { id: string }) {
   const selectedLinks = data.links.filter((l) => l.version_id === versionId);
   const stale =
     selected && selected.transcript_revision !== m.transcript_revision;
+  const otherVersions = data.versions.filter((v) => v.id !== versionId);
+  const effectiveCompareId =
+    otherVersions.find((v) => v.id === compareVersionId)?.id ||
+    otherVersions[0]?.id ||
+    "";
+  const compareTarget = data.versions.find((v) => v.id === effectiveCompareId);
+  const selectedIndex = data.versions.findIndex((v) => v.id === versionId);
+  const compareIndex = data.versions.findIndex((v) => v.id === effectiveCompareId);
+  const templateSelector = templates.length > 0 && (
+    <label className="label">
+      Brief template
+      <select
+        value={templateId ?? ""}
+        disabled={processing || busy}
+        onChange={(e) => setTemplateId(e.target.value)}
+      >
+        <option value="">Standard ClientBrief structure</option>
+        {templates.map((t) => (
+          <option key={t.id} value={t.id}>
+            {t.name}
+            {t.is_default ? " (Default)" : ""}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
   const intakeSelector = data.intakes?.length > 0 && (
     <label className="label">
       Intake for the next draft
@@ -255,6 +315,15 @@ export function MeetingEditor({ id }: { id: string }) {
                 ? `${Math.ceil(m.duration_seconds / 60)} min`
                 : "Upload incomplete"}
             </span>
+            {(m.language_mode === "auto" || m.detected_language) && (
+              <span className="badge">
+                <Globe size={11} aria-hidden="true" />{" "}
+                {m.detected_language
+                  ? languageLabel(m.detected_language)
+                  : "Auto-detect"}
+                {m.output_language === "source" ? " -> Source brief" : " -> English brief"}
+              </span>
+            )}
           </div>
         </div>
         <Button variant="outline" onClick={() => void load()}>
@@ -309,7 +378,13 @@ export function MeetingEditor({ id }: { id: string }) {
             <Player
               className="player"
               onTimeUpdate={(e: SyntheticEvent<HTMLMediaElement>) => {
-                playbackPosition.current = e.currentTarget.currentTime;
+                const seconds = e.currentTarget.currentTime;
+                playbackPosition.current = seconds;
+                const ms = seconds * 1000;
+                const current = segments.find((s) => ms >= s.start_ms && ms <= s.end_ms);
+                if (current && current.id !== activeSegmentId) {
+                  setActiveSegmentId(current.id);
+                }
               }}
               onLoadedMetadata={(e: SyntheticEvent<HTMLMediaElement>) => {
                 const sid = new URLSearchParams(window.location.search).get("segment");
@@ -361,7 +436,11 @@ export function MeetingEditor({ id }: { id: string }) {
                       .includes(query.toLowerCase()),
                   )
                   .map((s) => (
-                    <div className="segment" id={`segment-${s.id}`} key={s.id}>
+                    <div
+                      className={`segment ${activeSegmentId === s.id ? "highlighted" : ""}`}
+                      id={`segment-${s.id}`}
+                      key={s.id}
+                    >
                       <div className="row between">
                         <input
                           aria-label="Speaker name"
@@ -476,7 +555,10 @@ export function MeetingEditor({ id }: { id: string }) {
               }
               onClick={() =>
                 void action(async () => {
-                  await api(`meetings/${id}/generate`, "POST", { intakeId: intakeId || null });
+                  await api(`meetings/${id}/generate`, "POST", {
+                    intakeId: intakeId || null,
+                    templateId: templateId || null,
+                  });
                   await load();
                 })
               }
@@ -513,7 +595,55 @@ export function MeetingEditor({ id }: { id: string }) {
               </label>
             )}
             {intakeSelector}
+            {templateSelector}
+            {otherVersions.length > 0 && (
+              <div className="row" style={{ alignSelf: "flex-end" }}>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={compareOpen ? "default" : "outline"}
+                  onClick={() => setCompareOpen((open) => !open)}
+                >
+                  <FileDiff size={14} /> {compareOpen ? "Hide diff" : "Compare versions"}
+                </Button>
+              </div>
+            )}
           </div>
+          {compareOpen && selected && compareTarget && (
+            <div className="stack" style={{ marginBottom: 16 }}>
+              <label className="label">
+                Compare selected version against
+                <select
+                  value={effectiveCompareId}
+                  onChange={(e) => setCompareVersionId(e.target.value)}
+                >
+                  {otherVersions.map((version) => {
+                    const idx = data.versions.findIndex((v) => v.id === version.id);
+                    return (
+                      <option key={version.id} value={version.id}>
+                        {idx === 0 ? "Latest · " : ""}
+                        {new Date(version.created_at).toLocaleString()} ({version.id.slice(0, 8)})
+                      </option>
+                    );
+                  })}
+                </select>
+              </label>
+              <VersionDiffView
+                older={compareIndex > selectedIndex ? compareTarget.content : selected.content}
+                newer={compareIndex > selectedIndex ? selected.content : compareTarget.content}
+                olderLabel={
+                  compareIndex > selectedIndex
+                    ? new Date(compareTarget.created_at).toLocaleString()
+                    : new Date(selected.created_at).toLocaleString()
+                }
+                newerLabel={
+                  compareIndex > selectedIndex
+                    ? new Date(selected.created_at).toLocaleString()
+                    : new Date(compareTarget.created_at).toLocaleString()
+                }
+              />
+            </div>
+          )}
           {intakeId && (
             <p className="small muted intake-source-note">
               Intake answers have separate citations. Conflicts remain open questions.
@@ -615,6 +745,18 @@ export function MeetingEditor({ id }: { id: string }) {
                         </section>
                       ),
                     )}
+                    {(content.brief.customSections || []).map((section, sIndex) => (
+                      <section key={section.key}>
+                        <h3 className="editor-label">{section.label}</h3>
+                        {evidence(section.items, (i, text) =>
+                          edit((n) => {
+                            if (n.brief.customSections?.[sIndex]?.items[i]) {
+                              n.brief.customSections[sIndex].items[i].text = text;
+                            }
+                          }),
+                        )}
+                      </section>
+                    ))}
                     <h3 className="editor-label">Open questions</h3>
                     {content.brief.openQuestions.length ? (
                       content.brief.openQuestions.map((q, i) => (
@@ -759,9 +901,16 @@ export function MeetingEditor({ id }: { id: string }) {
                 <a
                   download
                   className="btn btn-outline btn-sm"
+                  href={`/api/meetings/${id}/export?format=pdf&version=${versionId}`}
+                >
+                  <Download size={13} /> Brief PDF
+                </a>
+                <a
+                  download
+                  className="btn btn-outline btn-sm"
                   href={`/api/meetings/${id}/export?format=brief&version=${versionId}`}
                 >
-                  <Download size={13} /> Brief
+                  <Download size={13} /> Brief MD
                 </a>
                 <a
                   download
@@ -883,9 +1032,21 @@ export function MeetingEditor({ id }: { id: string }) {
                       Expires {new Date(l.expires_at).toLocaleString()}
                     </p>
                     {l.review_responses.map((r, i) => (
-                      <p className="small" key={i}>
-                        {r.name} · {r.comments || "Approved without comments"}
-                      </p>
+                      <div className="stack" style={{ gap: 6, marginTop: 6 }} key={i}>
+                        <p className="small">
+                          {r.name} · {r.comments || "Approved without comments"}
+                        </p>
+                        {r.section_comments && r.section_comments.length > 0 && (
+                          <ul className="section-comments-list">
+                            {r.section_comments.map((sc, j) => (
+                              <li key={j} className="small">
+                                <strong>{sc.sectionLabel}</strong>
+                                {sc.itemExcerpt ? ` ("${sc.itemExcerpt}")` : ""}: {sc.comment}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
                     ))}
                   </div>
                 ))}

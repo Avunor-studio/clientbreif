@@ -18,7 +18,7 @@ export const intakeSubmissionSchema = z.object({
 export type IntakeAnswers = z.infer<typeof intakeAnswersSchema>;
 export type IntakeResponse = {
   id: string; project_id: string; link_id: string; name: string; email: string;
-  answers: IntakeAnswers; created_at: string;
+  answers: IntakeAnswers; custom_answers?: Record<string, string>; created_at: string;
 };
 export const intakeRefSchema = z.object({ responseId: z.string().uuid(), field: z.enum(intakeFields) });
 export type IntakeRef = z.infer<typeof intakeRefSchema>;

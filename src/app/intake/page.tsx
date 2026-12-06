@@ -1,11 +1,19 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { Brand } from "@/components/brand";
+import { PortalBrand, portalBrandStyle } from "@/components/portal-brand";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/browser-api";
 import { intakeFields, intakeLabels, type IntakeAnswers } from "@/lib/intake-model";
+import type { WorkspaceBranding } from "@/lib/branding-model";
+import type { IntakeQuestionDef } from "@/lib/template-model";
 
-type Invite = { projectName: string; expiresAt: string; submitted: boolean };
+type Invite = {
+  projectName: string;
+  expiresAt: string;
+  submitted: boolean;
+  branding?: WorkspaceBranding | null;
+  customQuestions?: IntakeQuestionDef[];
+};
 const hints: Record<keyof IntakeAnswers, string> = {
   goals: "What should this project achieve? How will you know it worked?",
   audience: "Who is this for, and what do they need?",
@@ -39,15 +47,25 @@ export default function IntakePage() {
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (!invite) return;
     const form = new FormData(event.currentTarget);
+    const customAnswers = Object.fromEntries(
+      (invite.customQuestions || []).map((q) => [q.key, String(form.get(`custom:${q.key}`) || "")]),
+    );
     setBusy(true); setError("");
     try {
-      await api("intake/submit", "POST", { token, name: form.get("name"), email: form.get("email"), consent: form.get("consent") === "on", answers: Object.fromEntries(intakeFields.map((key) => [key, form.get(key) || ""])) });
+      await api("intake/submit", "POST", {
+        token,
+        name: form.get("name"),
+        email: form.get("email"),
+        consent: form.get("consent") === "on",
+        answers: Object.fromEntries(intakeFields.map((key) => [key, form.get(key) || ""])),
+        ...(invite.customQuestions?.length ? { customAnswers } : {}),
+      });
       setInvite({ ...invite, submitted: true }); setDirty(false);
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
-  return <main className="review-page intake-page">
-    <header className="review-header"><Brand /><span>PROJECT INTAKE</span></header>
+  return <main className="review-page intake-page" style={portalBrandStyle(invite?.branding)}>
+    <header className="review-header"><PortalBrand branding={invite?.branding} /><span>PROJECT INTAKE</span></header>
     {error && <div className="notice error" role="alert"><p>{error}</p>{!invite && token && <Button variant="outline" disabled={busy} onClick={() => void load(token)}>Try again</Button>}</div>}
     {!invite && !error && <p role="status">Opening your intake form…</p>}
     {invite && <>
@@ -58,10 +76,34 @@ export default function IntakePage() {
         <div className="grid2"><label className="label">Your name<input className="input" name="name" autoComplete="name" required maxLength={150} /></label><label className="label">Email<input className="input" name="email" type="email" autoComplete="email" required maxLength={254} /></label></div>
         <div className="section-heading"><span className="eyebrow">02 / THE PROJECT</span><h2>Tell us what you have in mind.</h2><p className="small muted">Goals and deliverables are required. Everything else can stay undecided.</p></div>
         {intakeFields.map((key) => <label className="label" key={key} htmlFor={`intake-${key}`}>{intakeLabels[key]}{!["goals", "deliverables"].includes(key) && <span className="muted small">Optional</span>}<span className="small muted" id={`hint-${key}`}>{hints[key]}</span><textarea id={`intake-${key}`} className="textarea" aria-describedby={`hint-${key}`} name={key} maxLength={4000} required={["goals", "deliverables"].includes(key)} rows={key === "goals" || key === "deliverables" ? 4 : 3} /></label>)}
+        {invite.customQuestions && invite.customQuestions.length > 0 && (
+          <>
+            <div className="section-heading"><span className="eyebrow">03 / AGENCY QUESTIONS</span><h2>Additional project details</h2></div>
+            {invite.customQuestions.map((q) => (
+              <label className="label" key={q.key} htmlFor={`intake-custom-${q.key}`}>
+                {q.label}
+                {!q.required && <span className="muted small">Optional</span>}
+                {q.hint && <span className="small muted" id={`hint-custom-${q.key}`}>{q.hint}</span>}
+                <textarea
+                  id={`intake-custom-${q.key}`}
+                  className="textarea"
+                  aria-describedby={q.hint ? `hint-custom-${q.key}` : undefined}
+                  name={`custom:${q.key}`}
+                  maxLength={4000}
+                  required={q.required}
+                  rows={3}
+                />
+              </label>
+            ))}
+          </>
+        )}
         <label className="row intake-consent"><input type="checkbox" name="consent" required /><span className="small">I agree to share these answers with the agency. They may use configured AI services to prepare a call agenda and draft a brief. I have permission to share this information.</span></label>
         <p className="small muted">Your name and email are self-reported. This is not a signature or approval. Answers remain in the agency’s project workspace. Link expires {new Date(invite.expiresAt).toLocaleDateString()}.</p>
         <div className="row between"><span className="small muted">{dirty ? "Answers not yet submitted" : "One submission per link"}</span><Button disabled={busy}>{busy ? "Submitting…" : "Send answers to agency"}</Button></div>
       </form>}
     </>}
+    {invite?.branding?.footer_note && (
+      <footer className="review-footer">{invite.branding.footer_note}</footer>
+    )}
   </main>;
 }

@@ -78,6 +78,15 @@ export async function context(admin = false, request?: { processing: boolean }) 
   );
   return { db, orgId: session.orgId, userId: session.userId, isAdmin };
 }
+export function isMissingSchemaError(
+  error: { code?: string; message?: string } | null | undefined,
+): boolean {
+  if (!error) return false;
+  if (["42P01", "42703", "PGRST204", "PGRST205"].includes(error.code || "")) {
+    return true;
+  }
+  return /does not exist|schema cache/i.test(error.message || "");
+}
 export function checked<T>(result: {
   data: T;
   error: { message: string; code?: string } | null;

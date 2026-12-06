@@ -2,74 +2,105 @@ import Link from "next/link";
 import { ArrowUpRight, Check, CornerDownRight } from "lucide-react";
 import { MarketingLayout, WorkspaceCta } from "@/components/marketing";
 import { publicMetadata } from "@/lib/seo";
+
 const title =
-  "ClientBrief for agencies — Clearer discovery calls & project handoffs";
+  "ClientBrief for Agencies — Discovery Calls, Brief Approvals & Scope Control";
 const description =
-  "Give account managers, project managers, and creative teams a shared record of client meetings. Review scope, decisions, action items, and version-specific client approvals.";
+  "Give account managers, project managers, designers, and developers a shared record of client meetings with cited briefs, version diffs, white-label approvals, and scope-change tracking.";
 export const metadata = publicMetadata(title, description, "/for-agencies", [
   "client meeting notes for agencies",
   "website discovery brief",
   "agency project handoff",
+  "scope change order software",
 ]);
 const scenarios = [
   {
     number: "01",
-    label: "WEBSITE DISCOVERY",
+    label: "Website discovery",
     title: "A better start than a page of scattered notes.",
-    text: "The client talks about services, audiences, pages, and the form nobody likes. Bring those details into a project brief your designer and developer can review before work begins.",
+    text: "Collect pre-call answers with a custom intake template, record the discovery call, and turn client priorities into a structured project brief your designer and developer can inspect with timestamp citations.",
     quote: "“Keep the five pages. Make the enquiry form simpler.”",
     outcomes: [
-      "Agreed scope and deliverables",
-      "Requirements linked to the conversation",
-      "Open questions that need another answer",
+      "Agreed scope, deliverables, and custom technical sections",
+      "Requirements linked to recording timestamps and intake fields",
+      "Open questions surfaced before design starts",
     ],
   },
   {
     number: "02",
-    label: "BRAND & CREATIVE PROJECTS",
+    label: "Brand & creative projects",
     title: "Keep the reasoning with the direction.",
-    text: "A useful handoff includes what the client decided and what still needs a decision. Review the extracted direction against the transcript, then shape the brief into your own language.",
+    text: "A useful handoff preserves why creative choices were made. Review extracted decisions against the transcript, compare edits with inline version diffs, and share a white-labeled brief for section-level client feedback.",
     quote: "“The tone should feel direct, but still welcoming.”",
     outcomes: [
-      "A reviewed creative starting point",
-      "A record of the decisions made",
-      "A saved brief to share for client review",
+      "Custom brand & creative brief templates",
+      "White-label client portal with section-level comments",
+      "Branded PDF export with recorded client approval",
     ],
   },
   {
     number: "03",
-    label: "PROJECT KICKOFFS & FOLLOW-UPS",
-    title: "Leave with the same set of next steps.",
-    text: "After the call, check the tasks, add the owners your team confirms, and prepare the follow-up. Share the brief version that reflects the agreement and keep later changes in a new version.",
-    quote: "“Jamie will prepare the form proposal. We’ll confirm photography.”",
+    label: "Kickoffs & ongoing scope",
+    title: "Catch new asks before they become unbilled work.",
+    text: "When a follow-up call introduces extra deliverables or changed timelines, run a scope check against the approved brief baseline. Review budget and schedule impacts internally and export a Change Order PDF.",
+    quote: "“Can we also add a client booking portal before launch?”",
     outcomes: [
-      "Action items with editable owners and deadlines",
-      "A follow-up email draft to copy",
-      "Client approval tied to a specific brief",
+      "Side-by-side comparison against the approved brief",
+      "Cross-meeting project memory search for past decisions",
+      "Action items with editable owners, deadlines, and CSV export",
     ],
   },
 ];
+
+const roleMatrix = [
+  [
+    "Account managers",
+    "Pre-call discovery agendas, follow-up drafts, and white-label client approval links",
+    "7-day revocable link & branded PDF",
+  ],
+  [
+    "Project managers",
+    "Confirmed action items, inline version diffs, and scope-change comparisons against approved briefs",
+    "Tasks CSV & Change Order PDF",
+  ],
+  [
+    "Designers & developers",
+    "Source-cited requirements, custom technical/brand sections, and searchable project memory",
+    "Direct timestamp playback & project search",
+  ],
+  [
+    "Agency principals",
+    "Immutable sign-off records tied to exact versions, tenant-isolated client workspaces, and predictable workspace pricing",
+    "US$29 / workspace / month",
+  ],
+] as const;
+
 export default function ForAgencies() {
   return (
     <MarketingLayout
       path="/for-agencies"
       title={title}
       description={description}
+      schemaOptions={{ breadcrumbName: "For agencies" }}
     >
       <section className="subpage-hero site-width">
-        <span className="eyebrow">FOR AGENCIES & CLIENT-FACING TEAMS</span>
-        <h1>
-          Client meeting notes
-          <br />
-          <em>for agency teams.</em>
-        </h1>
+        <span className="eyebrow">For agencies &amp; client-facing teams</span>
+        <h1>Client meeting notes built for agency delivery.</h1>
         <p>
-          Give account managers, project managers, and delivery teams
-          <br />a common starting point for what happens next.
+          Give account managers, project managers, designers, and developers a
+          verified starting point from the first call through final sign-off.
         </p>
-        <Link href="/app" className="btn btn-primary">
-          Create your agency workspace <ArrowUpRight size={17} />
-        </Link>
+        <div className="row" style={{ gap: 16 }}>
+          <Link href="/app" className="btn btn-primary">
+            Create your agency workspace <ArrowUpRight size={17} aria-hidden="true" />
+          </Link>
+          <Link href="/pricing" className="btn btn-outline">
+            View pricing
+          </Link>
+        </div>
+        <div>
+          <span className="subpage-meta">Updated December 2026</span>
+        </div>
       </section>
       <div className="site-width agency-scenarios">
         {scenarios.map((scenario) => (
@@ -83,22 +114,22 @@ export default function ForAgencies() {
             </div>
             <div className="scenario-note">
               <span className="document-label">
-                A MOMENT IN THE CONVERSATION
+                A moment in the conversation
               </span>
               <blockquote>{scenario.quote}</blockquote>
               <span className="scenario-turn">
-                <CornerDownRight size={17} /> TURNED INTO A USEFUL HANDOFF
+                <CornerDownRight size={17} aria-hidden="true" /> Turned into a structured handoff
               </span>
               <ul className="plain-checks">
                 {scenario.outcomes.map((outcome) => (
                   <li key={outcome}>
-                    <Check size={15} />
+                    <Check size={15} aria-hidden="true" />
                     {outcome}
                   </li>
                 ))}
               </ul>
               <span className="example-caption">
-                Illustrative workflow, not a customer case study.
+                Illustrative agency workflow example.
               </span>
             </div>
           </section>
@@ -106,51 +137,40 @@ export default function ForAgencies() {
       </div>
       <section className="team-section">
         <div className="site-width marketing-section">
-          <span className="eyebrow">
-            ONE WORKSPACE / DIFFERENT RESPONSIBILITIES
-          </span>
-          <h2>
-            A place for the people
-            <br />
-            <em>who carry the project forward.</em>
-          </h2>
-          <div className="team-roles">
-            <article>
-              <span>ACCOUNT MANAGERS</span>
-              <h3>Keep the client conversation intact.</h3>
-              <p>
-                Check the transcript, refine the brief, and prepare a follow-up
-                that reflects what was actually discussed.
-              </p>
-            </article>
-            <article>
-              <span>PROJECT MANAGERS</span>
-              <h3>Make the next steps concrete.</h3>
-              <p>
-                Review scope and action items. Confirm responsibility and dates
-                with your team instead of treating AI guesses as commitments.
-              </p>
-            </article>
-            <article>
-              <span>DESIGNERS & DEVELOPERS</span>
-              <h3>Start with the context.</h3>
-              <p>
-                Use the brief and source-linked requirements to understand the
-                ask, and spot open questions before the handoff becomes work.
-              </p>
-            </article>
+          <span className="eyebrow">One workspace · Every role aligned</span>
+          <h2>What each role gets from ClientBrief.</h2>
+          <div className="comparison-table-wrap" style={{ marginTop: 24 }}>
+            <table className="comparison-table">
+              <thead>
+                <tr>
+                  <th scope="col">Role</th>
+                  <th scope="col">Primary workflow</th>
+                  <th scope="col">Key deliverable</th>
+                </tr>
+              </thead>
+              <tbody>
+                {roleMatrix.map(([role, workflow, deliverable]) => (
+                  <tr key={role}>
+                    <th scope="row">{role}</th>
+                    <td>{workflow}</td>
+                    <td>{deliverable}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       </section>
       <section className="site-width agency-bottom">
-        <h2>
-          A brief your team can use.
-          <br />
-          <em>A version your client can review.</em>
-        </h2>
-        <Link href="/how-it-works" className="text-link">
-          See the complete workflow <ArrowUpRight size={17} />
-        </Link>
+        <h2>A brief your team trusts. A version your client signs off on.</h2>
+        <div className="row" style={{ gap: 20, marginTop: 15 }}>
+          <Link href="/how-it-works" className="text-link">
+            See the complete workflow <ArrowUpRight size={17} aria-hidden="true" />
+          </Link>
+          <Link href="/pricing" className="text-link">
+            See agency pricing <ArrowUpRight size={17} aria-hidden="true" />
+          </Link>
+        </div>
       </section>
       <WorkspaceCta />
     </MarketingLayout>
