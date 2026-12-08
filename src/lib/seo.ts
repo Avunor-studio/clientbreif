@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 
+export const PRODUCTION_SITE_URL = "https://www.clientbrief.online";
+
 export const publicPaths = [
   "/",
   "/how-it-works",
@@ -8,7 +10,7 @@ export const publicPaths = [
   "/privacy",
   "/terms",
 ] as const;
-export const SITE_LAST_UPDATED = "2026-12-03";
+export const SITE_LAST_UPDATED = "2026-12-08";
 const workspaceImage = "/images/clientbrief-meeting-workspace.jpg";
 export const privatePaths = [
   "/app",
@@ -18,6 +20,7 @@ export const privatePaths = [
   "/onboarding",
   "/sign-in",
   "/sign-up",
+  "/ingest",
 ];
 
 export type PublicSchemaOptions = {
@@ -31,9 +34,10 @@ export function getSiteConfig(
   env: Record<string, string | undefined> = process.env,
 ) {
   let origin: string | undefined;
-  if (env.SITE_URL) {
+  const rawSiteUrl = env.SITE_URL?.trim();
+  if (rawSiteUrl) {
     try {
-      const url = new URL(env.SITE_URL);
+      const url = new URL(rawSiteUrl);
       if (
         url.protocol === "https:" &&
         !url.username &&
@@ -47,11 +51,16 @@ export function getSiteConfig(
     } catch {
       /* An unconfigured preview remains usable and unindexable. */
     }
+  } else if (env.SITE_URL === undefined && env.VERCEL_ENV === "production") {
+    origin = PRODUCTION_SITE_URL;
   }
   const production =
     env.NODE_ENV === "production" &&
     (!env.VERCEL_ENV || env.VERCEL_ENV === "production");
-  const requested = env.SITE_INDEXABLE === "true";
+  const requested =
+    env.SITE_INDEXABLE === "false"
+      ? false
+      : env.SITE_INDEXABLE === "true" || env.VERCEL_ENV === "production";
   if (production && requested && !origin)
     throw new Error(
       "SITE_INDEXABLE=true requires SITE_URL to be an HTTPS production origin without a path, query, or fragment.",
@@ -79,9 +88,30 @@ export function publicMetadata(
     description,
     ...(keywords.length ? { keywords: [...keywords] } : {}),
     ...(origin
-      ? { alternates: { canonical: new URL(path, origin).href } }
+      ? {
+          alternates: {
+            canonical: new URL(path, origin).href,
+            types: {
+              "text/markdown": new URL("/llms.txt", origin).href,
+            },
+          },
+        }
       : {}),
-    robots: { index: indexable, follow: indexable },
+    robots: {
+      index: indexable,
+      follow: indexable,
+      ...(indexable
+        ? {
+            googleBot: {
+              index: true,
+              follow: true,
+              "max-snippet": -1,
+              "max-image-preview": "large",
+              "max-video-preview": -1,
+            },
+          }
+        : {}),
+    },
     openGraph: {
       title,
       description,
@@ -139,6 +169,11 @@ export function publicPageSchema(
         name: "ClientBrief",
         alternateName: "Avunor Studio",
         email: "mailto:avunorstudio@gmail.com",
+        contactPoint: {
+          "@type": "ContactPoint",
+          email: "avunorstudio@gmail.com",
+          contactType: "customer support",
+        },
         logo: origin
           ? new URL("/images/clientbrief-icon.png", origin).href
           : "/images/clientbrief-icon.png",
@@ -147,6 +182,8 @@ export function publicPageSchema(
       {
         "@type": "WebSite",
         name: "ClientBrief",
+        description:
+          "Turn client meeting recordings into source-cited project briefs, version diffs, and white-labeled client sign-offs.",
         inLanguage: "en",
         ...(origin
           ? {

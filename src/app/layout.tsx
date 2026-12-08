@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Newsreader } from "next/font/google";
-import { getSiteConfig, privateMetadata } from "@/lib/seo";
+import { getSiteConfig, privateMetadata, PRODUCTION_SITE_URL } from "@/lib/seo";
 import "./globals.css";
 import "./product.css";
 import "./marketing.css";
@@ -16,7 +16,7 @@ const editorialFont = Newsreader({
   display: "swap",
 });
 export const metadata: Metadata = {
-  metadataBase: new URL(getSiteConfig().origin || "http://localhost:3000"),
+  metadataBase: new URL(getSiteConfig().origin || PRODUCTION_SITE_URL),
   title: {
     default: "ClientBrief — Your agency’s after-meeting workspace",
     template: "%s | ClientBrief",

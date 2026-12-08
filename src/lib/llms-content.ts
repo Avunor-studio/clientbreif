@@ -1,7 +1,7 @@
-import { getSiteConfig, SITE_LAST_UPDATED } from "./seo";
+import { getSiteConfig, PRODUCTION_SITE_URL, SITE_LAST_UPDATED } from "./seo";
 
 function originUrl(path: string): string {
-  const origin = getSiteConfig().origin || "http://localhost:3000";
+  const origin = getSiteConfig().origin || PRODUCTION_SITE_URL;
   return new URL(path, origin).href;
 }
 
@@ -27,6 +27,8 @@ Last updated: ${SITE_LAST_UPDATED}
 - [Pricing](${originUrl("/pricing")}): Trial and Agency Workspace pricing
 - [Structured Pricing (Markdown)](${originUrl("/pricing.md")}): Machine-readable pricing tiers, limits, and inclusions
 - [Full Documentation (Markdown)](${originUrl("/llms-full.txt")}): Complete product reference for AI systems
+- [Privacy Policy](${originUrl("/privacy")}): Data handling, recording privacy, and tenant isolation
+- [Terms of Service](${originUrl("/terms")}): Terms governing agency workspaces and content ownership
 `;
 }
 
@@ -91,5 +93,12 @@ ${buildPricingMarkdown()}
 - **Does ClientBrief support languages other than English?** Yes. Choose Auto-detect language on upload and generate outputs in English or the detected spoken language.
 - **Do clients need an account to review or submit intake forms?** No. Token-gated /review and /intake portals work in any browser without login and expire in 7 days.
 - **How is recording privacy handled?** Recordings live in private storage with tenant-isolated RLS policies. Deleting a recording removes playback while preserving transcripts and briefs; full meeting deletion revokes links and removes all meeting artifacts.
+
+## Direct Answers (AEO)
+- **What is ClientBrief?** A post-meeting workspace for creative, web, and marketing agencies that converts recorded calls and intake forms into source-cited project briefs, version diffs, action items, scope-change comparisons, and client-approved PDFs.
+- **How is ClientBrief different from Zoom, Otter, or Fathom?** Generic meeting bots send raw notes to participants automatically. ClientBrief keeps transcripts internal for human verification, cites exact timestamps on every requirement, and issues immutable, white-labeled client approval links and Change Order PDFs.
+- **How much does ClientBrief cost?** Free 14-day trial with 60 shared recording minutes (no credit card required), then US$29 per workspace per month (billed per agency workspace, not per seat).
+- **What stays private from clients?** Clients on /review and /intake only see the shared brief version and agency branding; recordings, raw transcripts, internal tasks, and project memory remain private inside the authenticated agency workspace.
+- **What file and export formats are supported?** Uploads: MP3, WAV, M4A, MP4, WebM up to 250 MB / 60 minutes. Exports: Branded Brief PDF, Change Order PDF, Markdown (.md), CSV tasks, and TXT transcripts.
 `;
 }

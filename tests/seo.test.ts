@@ -55,13 +55,58 @@ describe("public-site indexing boundary", () => {
     vi.stubEnv("VERCEL_ENV", "production");
     vi.stubEnv("SITE_URL", "https://clientbrief.example/");
     vi.stubEnv("SITE_INDEXABLE", "true");
-    expect(sitemap().map((entry) => entry.url)).toEqual(
+    const entries = sitemap();
+    expect(entries.map((entry) => entry.url)).toEqual(
       publicPaths.map((path) => `https://clientbrief.example${path}`),
     );
-    expect(robots().sitemap).toBe("https://clientbrief.example/sitemap.xml");
-    expect(robots().rules).toMatchObject({
-      disallow: expect.arrayContaining(["/app", "/review", "/api"]),
+    expect(entries[0]).toMatchObject({
+      url: "https://clientbrief.example/",
+      changeFrequency: "weekly",
+      priority: 1,
     });
+    expect(robots().sitemap).toBe("https://clientbrief.example/sitemap.xml");
+    expect(robots().host).toBe("https://clientbrief.example");
+    expect(robots().rules).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          userAgent: "*",
+          allow: "/",
+          disallow: expect.arrayContaining(["/app", "/review", "/api", "/ingest"]),
+        }),
+        expect.objectContaining({
+          userAgent: expect.arrayContaining(["GPTBot", "ClaudeBot", "PerplexityBot"]),
+          allow: expect.arrayContaining(["/", "/llms.txt", "/llms-full.txt", "/pricing.md"]),
+          disallow: expect.arrayContaining(["/app", "/review", "/api", "/ingest"]),
+        }),
+      ]),
+    );
+  });
+
+  it("defaults Vercel production to https://www.clientbrief.online and allows explicit opt-out", () => {
+    expect(
+      getSiteConfig({
+        NODE_ENV: "production",
+        VERCEL_ENV: "production",
+      }),
+    ).toEqual({
+      origin: "https://www.clientbrief.online",
+      indexable: true,
+    });
+
+    expect(
+      getSiteConfig({
+        NODE_ENV: "production",
+        VERCEL_ENV: "production",
+        SITE_INDEXABLE: "false",
+      }).indexable,
+    ).toBe(false);
+
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("VERCEL_ENV", "production");
+    expect(sitemap().map((entry) => entry.url)).toEqual(
+      publicPaths.map((path) => `https://www.clientbrief.online${path}`),
+    );
+    expect(robots().sitemap).toBe("https://www.clientbrief.online/sitemap.xml");
   });
   it("does not advertise a sitemap or canonical while unconfigured", () => {
     vi.stubEnv("SITE_URL", "");
@@ -127,6 +172,12 @@ describe("public-site indexing boundary", () => {
   });
 
   it("serves machine-readable llms.txt, llms-full.txt, and pricing.md for AI engines", async () => {
+    vi.stubEnv("SITE_URL", "");
+    const defaultLlmsText = await getLlmsTxt().text();
+    expect(defaultLlmsText).toContain("https://www.clientbrief.online/");
+    expect(defaultLlmsText).toContain("https://www.clientbrief.online/privacy");
+    expect(defaultLlmsText).toContain("https://www.clientbrief.online/terms");
+
     vi.stubEnv("SITE_URL", "https://clientbrief.example");
 
     const llms = getLlmsTxt();
@@ -138,7 +189,9 @@ describe("public-site indexing boundary", () => {
 
     const llmsFull = getLlmsFullTxt();
     expect(llmsFull.status).toBe(200);
-    expect(await llmsFull.text()).toContain("How ClientBrief Works");
+    const llmsFullText = await llmsFull.text();
+    expect(llmsFullText).toContain("How ClientBrief Works");
+    expect(llmsFullText).toContain("## Direct Answers (AEO)");
 
     const pricingMd = getPricingMd();
     expect(pricingMd.status).toBe(200);
