@@ -15,6 +15,7 @@ import { templateInputSchema, type WorkspaceTemplate } from "@/lib/template-mode
 import { languageModeSchema, outputLanguageSchema } from "@/lib/language-model";
 import { sectionCommentsSchema, type SectionComment } from "@/lib/review-model";
 import { renderBriefPdf } from "@/lib/pdf-export";
+import { captureServerEvent } from "@/lib/posthog-server";
 import {
   idSchema,
   outputSchema,
@@ -184,6 +185,17 @@ async function handle(
             ...(sectionComments.length ? { p_section_comments: sectionComments } : {}),
           }),
         );
+        const reviewMeta = response as { link_id?: string; organization_id?: string };
+        captureServerEvent({
+          distinctId: `review_link_${reviewMeta.link_id || "public"}`,
+          event: "client_review_submitted",
+          organizationId: reviewMeta.organization_id,
+          properties: {
+            decision: response.decision,
+            section_comment_count: sectionComments.length,
+            has_general_comment: Boolean(input.comments.trim()),
+          },
+        });
         return ok({
           decision: response.decision,
           comments: response.comments,
@@ -207,6 +219,11 @@ async function handle(
     if (method === "POST" && path.join("/") === "billing/request-pilot") {
       if (!ctx.isAdmin) throw new HttpError(403, "Ask a workspace admin to request pilot access.");
       checked(await adminDb().rpc("request_pilot_access", { p_org: organization_id }));
+      captureServerEvent({
+        distinctId: ctx.userId,
+        event: "pilot_access_requested",
+        organizationId: organization_id,
+      });
       return ok({ requested: true });
     }
     if (path[0] === "bootstrap" && method === "GET") {
@@ -650,6 +667,17 @@ async function handle(
             throw error;
           }
         }
+        captureServerEvent({
+          distinctId: ctx.userId,
+          event: "meeting_processing_started",
+          organizationId: organization_id,
+          properties: {
+            kind,
+            meeting_id: id,
+            has_intake: Boolean(generationInput?.intakeId),
+            has_template: Boolean(resolvedTemplateId),
+          },
+        });
         return ok({ runId: run.id, status: "processing" }, 202);
       }
       if (method === "PATCH" && path[2] === "transcript") {
@@ -717,6 +745,15 @@ async function handle(
             p_hash: hash(token),
           }),
         );
+        captureServerEvent({
+          distinctId: ctx.userId,
+          event: "review_link_created",
+          organizationId: organization_id,
+          properties: {
+            meeting_id: id,
+            version_id: version.id,
+          },
+        });
         return ok(
           {
             url: `${process.env.APP_URL || req.nextUrl.origin}/review#token=${token}`,
@@ -846,6 +883,15 @@ async function handle(
               branding,
               approval,
             });
+            captureServerEvent({
+              distinctId: ctx.userId,
+              event: "brief_exported",
+              organizationId: organization_id,
+              properties: {
+                meeting_id: id,
+                format: "pdf",
+              },
+            });
             return new NextResponse(Buffer.from(pdf), {
               headers: {
                 "Content-Type": "application/pdf",
@@ -887,6 +933,15 @@ async function handle(
             mime = "text/csv";
           } else throw new HttpError(400, "Unknown export format.");
         }
+        captureServerEvent({
+          distinctId: ctx.userId,
+          event: "brief_exported",
+          organizationId: organization_id,
+          properties: {
+            meeting_id: id,
+            format,
+          },
+        });
         return new NextResponse(text, {
           headers: {
             "Content-Type": `${mime}; charset=utf-8`,

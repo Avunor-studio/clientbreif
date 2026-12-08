@@ -1,5 +1,6 @@
 import { ClerkProvider } from "@clerk/nextjs";
 import { shadcn } from "@clerk/ui/themes";
+import { PostHogIdentify } from "@/components/posthog-identify";
 
 export function ClerkShell({ children }: { children: React.ReactNode }) {
   if (!process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY) {
@@ -31,6 +32,7 @@ export function ClerkShell({ children }: { children: React.ReactNode }) {
       signInForceRedirectUrl="/app"
       signUpForceRedirectUrl="/app"
     >
+      <PostHogIdentify />
       {children}
     </ClerkProvider>
   );

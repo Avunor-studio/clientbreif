@@ -15,6 +15,7 @@ import type { WorkspaceBranding } from "./branding-model";
 import { validateCustomAnswers, type IntakeQuestionDef } from "./template-model";
 import { askProjectMemory, searchProjectMemory } from "./project-search";
 import { renderChangeOrderPdf } from "./pdf-export";
+import { captureServerEvent } from "./posthog-server";
 
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
 const tokenSchema = z.string().regex(/^[a-f0-9]{64}$/);
@@ -106,6 +107,14 @@ export async function publicIntake(req: NextRequest, action: string) {
         ...(Object.keys(customAnswers).length ? { p_custom_answers: customAnswers } : {}),
       }),
     );
+    captureServerEvent({
+      distinctId: `intake_link_${link.id}`,
+      event: "client_intake_submitted",
+      organizationId: link.organization_id,
+      properties: {
+        project_id: link.project_id,
+      },
+    });
     return { submitted: true };
   }
   throw new HttpError(404, "Endpoint not found.");
@@ -237,6 +246,14 @@ export async function projectFeature(
       changes,
       branding,
     });
+    captureServerEvent({
+      distinctId: ctx.userId,
+      event: "change_order_exported",
+      organizationId: ctx.orgId,
+      properties: {
+        project_id: id,
+      },
+    });
     return new NextResponse(Buffer.from(pdf), {
       headers: {
         "Content-Type": "application/pdf",
@@ -274,6 +291,14 @@ export async function projectFeature(
         .select("id,expires_at")
         .single(),
     );
+    captureServerEvent({
+      distinctId: ctx.userId,
+      event: "intake_link_created",
+      organizationId: ctx.orgId,
+      properties: {
+        project_id: id,
+      },
+    });
     return { ...link, url: `${new URL(process.env.APP_URL || req.url).origin}/intake#token=${token}` };
   }
   if (path[2] === "intake-links" && method === "DELETE") {
@@ -300,6 +325,15 @@ export async function projectFeature(
       }
       checked(await adminDb().from("project_runs").update({ workflow_id: workflowId }).eq("id", run.id));
     }
+    captureServerEvent({
+      distinctId: ctx.userId,
+      event: "project_analysis_started",
+      organizationId: ctx.orgId,
+      properties: {
+        project_id: id,
+        kind: path[2] === "prepare" ? "intake_prep" : "scope_check",
+      },
+    });
     return { runId: run.id, status: run.status };
   }
   if (path[2] === "changes" && method === "PATCH") {
