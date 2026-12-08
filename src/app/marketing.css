@@ -830,6 +830,38 @@
     max-width: 500px;
   }
 }
+.legal-body {
+  padding-bottom: 84px;
+  display: grid;
+  gap: 32px;
+  max-width: 780px;
+  margin-inline: auto;
+}
+.legal-body section {
+  display: grid;
+  gap: 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 24px;
+}
+.legal-body h2 {
+  font-size: clamp(22px, 2.4vw, 28px);
+  line-height: 1.2;
+}
+.legal-body p,
+.legal-body li {
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--muted-foreground);
+}
+.legal-body strong {
+  color: var(--foreground);
+  font-weight: 600;
+}
+.legal-body ul {
+  display: grid;
+  gap: 8px;
+  padding-left: 20px;
+}
 @media (max-width: 350px) {
   .workflow-cards {
     grid-template-columns: 1fr;

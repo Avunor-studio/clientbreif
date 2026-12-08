@@ -1,6 +1,13 @@
 import type { Metadata } from "next";
 
-export const publicPaths = ["/", "/how-it-works", "/for-agencies", "/pricing"] as const;
+export const publicPaths = [
+  "/",
+  "/how-it-works",
+  "/for-agencies",
+  "/pricing",
+  "/privacy",
+  "/terms",
+] as const;
 export const SITE_LAST_UPDATED = "2026-12-03";
 const workspaceImage = "/images/clientbrief-meeting-workspace.jpg";
 export const privatePaths = [

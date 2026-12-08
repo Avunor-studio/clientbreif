@@ -45,6 +45,8 @@ export function MarketingLayout({
             <Link href="/how-it-works#recordings">Recording &amp; data</Link>
             <Link href="/#faq">FAQ</Link>
             <Link href="/sign-in">Sign in</Link>
+            <Link href="/privacy">Privacy</Link>
+            <Link href="/terms">Terms</Link>
             <a href="/llms.txt">llms.txt</a>
             <a href="/pricing.md">pricing.md</a>
           </nav>
@@ -69,10 +71,11 @@ export function WorkspaceCta() {
   return (
     <section className="closing-cta site-width">
       <div className="closing-card">
-        <h2>Give your next client call a clear next step.</h2>
+        <h2>Give every client call a clear next step.</h2>
         <p>
-          Open a workspace, create a project, and bring a meeting recording you
-          have permission to use.
+          Upload a client recording and turn it into a shareable project brief.
+          Includes a 14-day free trial with 60 recording minutes, no card
+          required.
         </p>
         <Link href="/app" className="btn btn-primary">
           Create your workspace <ArrowUpRight size={17} aria-hidden="true" />
