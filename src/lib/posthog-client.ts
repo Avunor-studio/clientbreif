@@ -17,8 +17,10 @@ export function initPostHog() {
     capture_pageview: "history_change",
     capture_pageleave: true,
     person_profiles: "identified_only",
+    disable_session_recording: true,
     session_recording: {
       maskAllInputs: true,
+      maskTextSelector: "*",
     },
     before_send: (event) => {
       if (!event) return null;

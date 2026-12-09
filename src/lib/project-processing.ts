@@ -19,6 +19,11 @@ export async function processProject(runId: string) {
   let result: unknown;
   if (run.kind === "intake_prep") {
     const intake = read(await db.from("intake_responses").select("*").eq("id", run.intake_response_id).eq("project_id", run.project_id).eq("organization_id", run.organization_id).single()) as IntakeResponse;
+    if (intake.encryption_version === 1) {
+      throw new FatalError(
+        "Discovery agenda unavailable: end-to-end encrypted intake submissions cannot be read by background server jobs.",
+      );
+    }
     const generated = await generateText({
       abortSignal: AbortSignal.timeout(120000),
       model: generationModel(), output: Output.object({ schema: prepGenerationSchema }),
@@ -39,6 +44,15 @@ export async function processProject(runId: string) {
     if (meeting.deleted_at || baselineMeeting.deleted_at || meeting.project_id !== run.project_id || baselineMeeting.project_id !== run.project_id)
       throw new FatalError("Scope check cancelled: meeting unavailable.");
     if (meeting.transcript_revision !== run.transcript_revision) throw new FatalError("Transcript changed. Run the comparison again.");
+    if (
+      version.encryption_version === 1 ||
+      !version.content?.brief ||
+      segments.some((s) => s.encryption_version === 1)
+    ) {
+      throw new FatalError(
+        "Scope check unavailable: end-to-end encrypted meetings cannot be read by background server jobs because ClientBrief does not hold your decryption key.",
+      );
+    }
     const items = baselineItems(version.content.brief);
     const generated = await generateText({
       abortSignal: AbortSignal.timeout(120000),

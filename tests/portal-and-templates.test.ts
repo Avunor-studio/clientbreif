@@ -315,13 +315,21 @@ describe("API routes for branding, templates, review comments, and memory", () =
       return { db: {}, orgId, userId: "user_member", isAdmin: false };
     });
     const res1 = await PATCH(
-      new NextRequest(`${url}branding`, { method: "PATCH", body: JSON.stringify({ display_name: "Acme" }) }),
+      new NextRequest(`${url}branding`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ display_name: "Acme" }),
+      }),
       { params: Promise.resolve({ path: ["branding"] }) },
     );
     expect(res1.status).toBe(403);
 
     const res2 = await POST(
-      new NextRequest(`${url}templates`, { method: "POST", body: JSON.stringify({ name: "Web" }) }),
+      new NextRequest(`${url}templates`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "Web" }),
+      }),
       { params: Promise.resolve({ path: ["templates"] }) },
     );
     expect(res2.status).toBe(403);
@@ -331,6 +339,7 @@ describe("API routes for branding, templates, review comments, and memory", () =
     const emptyRes = await POST(
       new NextRequest(`${url}review/respond`, {
         method: "POST",
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({
           token,
           name: "Client",
@@ -369,6 +378,7 @@ describe("API routes for branding, templates, review comments, and memory", () =
     const okRes = await POST(
       new NextRequest(`${url}review/respond`, {
         method: "POST",
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({
           token,
           name: "Client",

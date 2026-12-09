@@ -18,7 +18,12 @@ function queued(...values: unknown[]) {
     return q;
   };
 }
-const req = (body: unknown, method = "POST") => new NextRequest("http://localhost:3000/api/intake/read", { method, body: JSON.stringify(body) });
+const req = (body: unknown, method = "POST") =>
+  new NextRequest("http://localhost:3000/api/intake/read", {
+    method,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
 const ctx = () => ({ db: mocks.scoped, orgId: "org_a", userId: "user_a", isAdmin: false }) as unknown as Awaited<ReturnType<typeof context>>;
 beforeEach(() => { vi.clearAllMocks(); mocks.scoped.from.mockImplementation(queued({ id })); });
 describe("public intake boundary", () => {

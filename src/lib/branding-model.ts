@@ -6,10 +6,27 @@ export const brandingInputSchema = z.object({
     .string()
     .trim()
     .max(500)
-    .refine(
-      (value) => value === "" || /^https:\/\/[^\s]+$/i.test(value),
-      "Logo URL must start with https:// or be empty.",
-    )
+    .refine((value) => {
+      if (value === "") return true;
+      try {
+        const url = new URL(value);
+        if (url.protocol !== "https:") return false;
+        if (url.username || url.password) return false;
+        const host = url.hostname.toLowerCase();
+        if (
+          host === "localhost" ||
+          host === "127.0.0.1" ||
+          host === "[::1]" ||
+          host.endsWith(".local") ||
+          host.endsWith(".internal")
+        ) {
+          return false;
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    }, "Logo URL must be a valid public https:// URL or empty.")
     .default(""),
   accent_color: z
     .string()

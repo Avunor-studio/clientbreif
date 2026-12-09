@@ -62,9 +62,14 @@ describe("manual pilot", () => {
 
 describe("JSON requests", () => {
   it.each(["{", "null", "[]"])("returns 400 for an invalid JSON object body %s", async (body) => {
-    const response = await POST(new NextRequest(url + "clients", { method: "POST", body }), {
-      params: Promise.resolve({ path: ["clients"] }),
-    });
+    const response = await POST(
+      new NextRequest(url + "clients", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      }),
+      { params: Promise.resolve({ path: ["clients"] }) },
+    );
     expect(response.status).toBe(400);
   });
 
@@ -76,7 +81,12 @@ describe("JSON requests", () => {
         controller.close();
       },
     });
-    const request = new Request(url + "clients", { method: "POST", body: stream, duplex: "half" } as RequestInit);
+    const request = new Request(url + "clients", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: stream,
+      duplex: "half",
+    } as RequestInit);
     expect(request.headers.has("content-length")).toBe(false);
     await expect(readJsonObject(request)).rejects.toMatchObject({ status: 413 });
   });

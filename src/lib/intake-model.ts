@@ -15,10 +15,18 @@ export const intakeSubmissionSchema = z.object({
   name: z.string().trim().min(1).max(150), email: z.email().max(254),
   answers: intakeAnswersSchema, consent: z.literal(true),
 });
+export const encryptedIntakeSubmissionSchema = z.object({
+  name: z.string().trim().min(1).max(150),
+  email: z.email().max(254),
+  consent: z.literal(true),
+  encryptedPayload: z.string().min(16).max(500_000),
+  iv: z.string().min(8).max(128),
+});
 export type IntakeAnswers = z.infer<typeof intakeAnswersSchema>;
 export type IntakeResponse = {
   id: string; project_id: string; link_id: string; name: string; email: string;
   answers: IntakeAnswers; custom_answers?: Record<string, string>; created_at: string;
+  encryption_version?: number; encrypted_payload?: string | null; iv?: string | null;
 };
 export const intakeRefSchema = z.object({ responseId: z.string().uuid(), field: z.enum(intakeFields) });
 export type IntakeRef = z.infer<typeof intakeRefSchema>;

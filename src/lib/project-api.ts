@@ -7,7 +7,11 @@ import { HookConflictError } from "workflow/errors";
 import { checked, context, HttpError, isMissingSchemaError, readJsonObject } from "./server";
 import { adminDb } from "./admin-db";
 import { idSchema, type Output, type Segment } from "./model";
-import { intakeSubmissionSchema, type IntakeResponse } from "./intake-model";
+import {
+  encryptedIntakeSubmissionSchema,
+  intakeSubmissionSchema,
+  type IntakeResponse,
+} from "./intake-model";
 import { changeReviewSchema, type ScopeChange } from "./scope-model";
 import { env, generationApiKeyName } from "./config";
 import { generateProject } from "@/workflows/project";
@@ -48,27 +52,58 @@ async function loadTemplateQuestions(templateId: string | null | undefined): Pro
   return ((result.data as { intake_questions?: IntakeQuestionDef[] } | null)?.intake_questions) || [];
 }
 
+async function hasWorkspaceVault(
+  db: Awaited<ReturnType<typeof context>>["db"],
+  organizationId: string,
+): Promise<boolean> {
+  try {
+    const res = await db
+      .from("workspace_vaults")
+      .select("organization_id")
+      .eq("organization_id", organizationId)
+      .maybeSingle();
+    if (res.error) {
+      if (isMissingSchemaError(res.error)) return false;
+      throw new Error(res.error.message);
+    }
+    return Boolean(res.data);
+  } catch (error) {
+    if (error instanceof Error && /does not exist|schema cache/i.test(error.message)) {
+      return false;
+    }
+    return false;
+  }
+}
+
 export async function publicIntake(req: NextRequest, action: string) {
   const body = await readJsonObject(req);
   const token = tokenSchema.parse(body.token);
   const db = adminDb();
-  const link = checked(
-    await db
+  let linkQuery = await db
+    .from("intake_links")
+    .select("id,project_id,expires_at,revoked_at,organization_id,template_id,encryption_version")
+    .eq("token_hash", hash(token))
+    .maybeSingle();
+  if (linkQuery.error && isMissingSchemaError(linkQuery.error)) {
+    linkQuery = (await db
       .from("intake_links")
       .select("id,project_id,expires_at,revoked_at,organization_id,template_id")
       .eq("token_hash", hash(token))
-      .maybeSingle(),
-  ) as {
+      .maybeSingle()) as typeof linkQuery;
+  }
+  const link = checked(linkQuery) as {
     id: string;
     project_id: string;
     expires_at: string;
     revoked_at: string | null;
     organization_id?: string;
     template_id?: string | null;
+    encryption_version?: number;
   } | null;
   if (!link || link.revoked_at || Date.parse(link.expires_at) <= Date.now()) {
     throw new HttpError(410, "This intake link has expired or been revoked. Ask the agency for a new link.");
   }
+  const linkIsEncrypted = link.encryption_version === 1;
   if (action === "read") {
     const project = checked(await db.from("projects").select("name").eq("id", link.project_id).single());
     const response = checked(await db.from("intake_responses").select("id").eq("link_id", link.id).maybeSingle());
@@ -81,38 +116,62 @@ export async function publicIntake(req: NextRequest, action: string) {
       projectName: project.name,
       expiresAt: link.expires_at,
       submitted: Boolean(response),
+      ...(linkIsEncrypted ? { encrypted: true } : {}),
       ...(branding ? { branding } : {}),
       ...(customQuestions.length ? { customQuestions } : {}),
     };
   }
   if (action === "submit") {
-    const input = intakeSubmissionSchema.parse(body);
-    const questions = await loadTemplateQuestions(link.template_id);
-    const rawCustom = body.customAnswers;
-    if (rawCustom !== undefined && (typeof rawCustom !== "object" || rawCustom === null || Array.isArray(rawCustom))) {
-      throw new HttpError(400, "Custom answers must be a JSON object.");
+    const isEncrypted = Boolean(body.encryptedPayload || body.iv);
+    if (linkIsEncrypted && !isEncrypted) {
+      throw new HttpError(400, "Encrypted intake links require an encrypted response payload.");
     }
-    let customAnswers: Record<string, string> = {};
-    try {
-      customAnswers = validateCustomAnswers(rawCustom as Record<string, unknown> | undefined, questions);
-    } catch (error) {
-      throw new HttpError(400, error instanceof Error ? error.message : "Invalid custom answers.");
+    if (!linkIsEncrypted && isEncrypted) {
+      throw new HttpError(400, "Standard intake links do not accept encrypted payloads.");
     }
-    checked(
-      await db.rpc("submit_intake", {
-        p_hash: hash(token),
-        p_name: input.name,
-        p_email: input.email,
-        p_answers: input.answers,
-        ...(Object.keys(customAnswers).length ? { p_custom_answers: customAnswers } : {}),
-      }),
-    );
+    if (linkIsEncrypted) {
+      const input = encryptedIntakeSubmissionSchema.parse(body);
+      checked(
+        await db.rpc("submit_intake", {
+          p_hash: hash(token),
+          p_name: input.name,
+          p_email: input.email,
+          p_answers: {},
+          p_custom_answers: {},
+          p_encrypted_payload: input.encryptedPayload,
+          p_iv: input.iv,
+        }),
+      );
+    } else {
+      const input = intakeSubmissionSchema.parse(body);
+      const questions = await loadTemplateQuestions(link.template_id);
+      const rawCustom = body.customAnswers;
+      if (rawCustom !== undefined && (typeof rawCustom !== "object" || rawCustom === null || Array.isArray(rawCustom))) {
+        throw new HttpError(400, "Custom answers must be a JSON object.");
+      }
+      let customAnswers: Record<string, string> = {};
+      try {
+        customAnswers = validateCustomAnswers(rawCustom as Record<string, unknown> | undefined, questions);
+      } catch (error) {
+        throw new HttpError(400, error instanceof Error ? error.message : "Invalid custom answers.");
+      }
+      checked(
+        await db.rpc("submit_intake", {
+          p_hash: hash(token),
+          p_name: input.name,
+          p_email: input.email,
+          p_answers: input.answers,
+          ...(Object.keys(customAnswers).length ? { p_custom_answers: customAnswers } : {}),
+        }),
+      );
+    }
     captureServerEvent({
       distinctId: `intake_link_${link.id}`,
       event: "client_intake_submitted",
       organizationId: link.organization_id,
       properties: {
         project_id: link.project_id,
+        encrypted: linkIsEncrypted,
       },
     });
     return { submitted: true };
@@ -183,13 +242,27 @@ export async function projectFeature(
   const db = ctx.db;
   const method = req.method;
   if (method === "GET" && path.length === 2) {
-    const [links, intakes, runs, changes, meetings] = await Promise.all([
-      db.from("intake_links").select("id,expires_at,revoked_at,created_at").eq("project_id", id).order("created_at", { ascending: false }),
+    const [linksQuery, intakes, runs, changes, meetings] = await Promise.all([
+      db
+        .from("intake_links")
+        .select("id,expires_at,revoked_at,created_at,encryption_version,wrapped_link_key,wrapped_link_key_iv")
+        .eq("project_id", id)
+        .order("created_at", { ascending: false }),
       db.from("intake_responses").select("*").eq("project_id", id).order("created_at", { ascending: false }),
       db.from("project_runs").select("*").eq("project_id", id).order("created_at", { ascending: false }),
       db.from("scope_changes").select("*").eq("project_id", id).order("created_at", { ascending: false }),
       db.from("meetings").select("id,title,transcript_revision,created_at").eq("project_id", id).is("deleted_at", null).order("created_at", { ascending: false }),
     ]);
+    const links =
+      linksQuery.error && isMissingSchemaError(linksQuery.error)
+        ? checked(
+            await db
+              .from("intake_links")
+              .select("id,expires_at,revoked_at,created_at")
+              .eq("project_id", id)
+              .order("created_at", { ascending: false }),
+          )
+        : checked(linksQuery);
     const meetingRows = checked(meetings);
     const versions = meetingRows.length
       ? checked(await db.from("output_versions").select("id,meeting_id,created_at,content").in("meeting_id", meetingRows.map((m) => m.id)).order("created_at", { ascending: false }))
@@ -199,7 +272,7 @@ export async function projectFeature(
       : [];
     return {
       project,
-      links: checked(links),
+      links,
       intakes: checked(intakes),
       runs: checked(runs),
       changes: checked(changes),
@@ -265,7 +338,25 @@ export async function projectFeature(
   if (path[2] === "intake-links" && method === "POST") {
     if (!ctx.isAdmin) throw new HttpError(403, "An agency admin is required to share intake forms.");
     const body = req.body ? await readJsonObject(req) : {};
-    const requestedTemplate = body.templateId ? idSchema.parse(body.templateId) : null;
+    const parsedLinkInput = z
+      .object({
+        templateId: idSchema.nullable().optional(),
+        wrappedLinkKey: z.string().min(16).max(4096).optional(),
+        wrappedLinkKeyIv: z.string().min(8).max(128).optional(),
+      })
+      .parse(body);
+    const hasWrappedKey = Boolean(parsedLinkInput.wrappedLinkKey && parsedLinkInput.wrappedLinkKeyIv);
+    if (Boolean(parsedLinkInput.wrappedLinkKey) !== Boolean(parsedLinkInput.wrappedLinkKeyIv)) {
+      throw new HttpError(400, "Provide both wrappedLinkKey and wrappedLinkKeyIv for encrypted intake links.");
+    }
+    const vaultEnabled = await hasWorkspaceVault(db, ctx.orgId);
+    if (vaultEnabled && !hasWrappedKey) {
+      throw new HttpError(
+        400,
+        "Zero-knowledge workspaces must create encrypted intake links from an unlocked browser session.",
+      );
+    }
+    const requestedTemplate = parsedLinkInput.templateId ?? null;
     const templateId = requestedTemplate ?? project.template_id ?? null;
     if (templateId) {
       const tpl = checked(
@@ -287,6 +378,13 @@ export async function projectFeature(
           project_id: id,
           token_hash: hash(token),
           ...(templateId ? { template_id: templateId } : {}),
+          ...(hasWrappedKey
+            ? {
+                encryption_version: 1,
+                wrapped_link_key: parsedLinkInput.wrappedLinkKey,
+                wrapped_link_key_iv: parsedLinkInput.wrappedLinkKeyIv,
+              }
+            : {}),
         })
         .select("id,expires_at")
         .single(),
@@ -297,9 +395,14 @@ export async function projectFeature(
       organizationId: ctx.orgId,
       properties: {
         project_id: id,
+        encrypted: hasWrappedKey,
       },
     });
-    return { ...link, url: `${new URL(process.env.APP_URL || req.url).origin}/intake#token=${token}` };
+    return {
+      ...link,
+      ...(hasWrappedKey ? { encrypted: true } : {}),
+      url: `${new URL(process.env.APP_URL || req.url).origin}/intake#token=${token}`,
+    };
   }
   if (path[2] === "intake-links" && method === "DELETE") {
     if (!ctx.isAdmin) throw new HttpError(403, "An agency admin is required to revoke intake forms.");
@@ -314,6 +417,50 @@ export async function projectFeature(
     const input = path[2] === "prepare"
       ? { p_intake: idSchema.parse(body.intakeId), p_meeting: null, p_baseline: null }
       : { p_intake: null, p_meeting: idSchema.parse(body.meetingId), p_baseline: idSchema.parse(body.baselineId) };
+    // Verify caller visibility under RLS before invoking service-role claim_project_run.
+    if (path[2] === "prepare") {
+      const intakeRow = checked(
+        await db
+          .from("intake_responses")
+          .select("id,encryption_version")
+          .eq("id", input.p_intake)
+          .eq("project_id", id)
+          .maybeSingle(),
+      ) as { id: string; encryption_version?: number } | null;
+      if (!intakeRow) throw new HttpError(404, "Intake submission not found.");
+      if (intakeRow.encryption_version === 1) {
+        throw new HttpError(
+          409,
+          "End-to-end encrypted intake submissions cannot be processed by background server jobs because ClientBrief does not hold your decryption key.",
+        );
+      }
+    } else {
+      const [meetingVis, baselineVis] = await Promise.all([
+        db
+          .from("meetings")
+          .select("id,encryption_version")
+          .eq("id", input.p_meeting)
+          .eq("project_id", id)
+          .is("deleted_at", null)
+          .maybeSingle(),
+        db
+          .from("output_versions")
+          .select("id,encryption_version")
+          .eq("id", input.p_baseline)
+          .maybeSingle(),
+      ]);
+      const visibleMeeting = checked(meetingVis) as { id: string; encryption_version?: number } | null;
+      const visibleBaseline = checked(baselineVis) as { id: string; encryption_version?: number } | null;
+      if (!visibleMeeting || !visibleBaseline) {
+        throw new HttpError(404, "Meeting or approved baseline not found.");
+      }
+      if (visibleMeeting.encryption_version === 1 || visibleBaseline.encryption_version === 1) {
+        throw new HttpError(
+          409,
+          "Scope check is unavailable for end-to-end encrypted meetings because background server jobs cannot decrypt them.",
+        );
+      }
+    }
     const run = checked(await adminDb().rpc("claim_project_run", { p_org: ctx.orgId, p_project: id, p_kind: path[2] === "prepare" ? "intake_prep" : "scope_check", ...input }));
     if (run.status === "active" && !run.workflow_id) {
       let workflowId: string;

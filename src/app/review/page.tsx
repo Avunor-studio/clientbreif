@@ -1,11 +1,22 @@
 "use client";
 import { useEffect, useState } from "react";
-import { MessageSquare } from "lucide-react";
+import { MessageSquare, ShieldCheck } from "lucide-react";
 import { PortalBrand, portalBrandStyle } from "@/components/portal-brand";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/browser-api";
 import type { WorkspaceBranding } from "@/lib/branding-model";
+import { decryptJson, encryptJson, importLinkKey } from "@/lib/crypto-vault";
 import type { SectionComment } from "@/lib/review-model";
+
+type ReviewResponseData = {
+  decision: string;
+  comments: string;
+  section_comments?: SectionComment[];
+  encryption_version?: number;
+  encrypted_payload?: string | null;
+  iv?: string | null;
+  name: string;
+};
 
 type Review = {
   title: string;
@@ -20,13 +31,21 @@ type Review = {
   versionDate: string;
   expiresAt: string;
   branding?: WorkspaceBranding | null;
-  response: {
-    decision: string;
-    comments: string;
-    section_comments?: SectionComment[];
-    name: string;
-  } | null;
+  encrypted?: boolean;
+  response: ReviewResponseData | null;
 };
+
+type RawReviewApiResponse =
+  | Review
+  | {
+      encryptionVersion: 1;
+      encryptedBriefPayload: string;
+      encryptedBriefIv: string;
+      versionDate: string;
+      expiresAt: string;
+      branding?: WorkspaceBranding | null;
+      response: ReviewResponseData | null;
+    };
 
 function commentKey(section: string, itemIndex: number | null) {
   return `${section}:${itemIndex === null ? "section" : itemIndex}`;
@@ -34,6 +53,7 @@ function commentKey(section: string, itemIndex: number | null) {
 
 export default function ReviewPage() {
   const [token, setToken] = useState("");
+  const [linkKeyParam, setLinkKeyParam] = useState("");
   const [data, setData] = useState<Review | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -41,19 +61,70 @@ export default function ReviewPage() {
   const [draftComments, setDraftComments] = useState<Record<string, SectionComment>>({});
   const [openEditor, setOpenEditor] = useState<string | null>(null);
 
+  async function loadReview(t: string, k: string): Promise<Review> {
+    const raw = await api<RawReviewApiResponse>("review/read", "POST", { token: t });
+    if ("encryptionVersion" in raw && raw.encryptionVersion === 1) {
+      if (!k) {
+        throw new Error(
+          "This end-to-end encrypted review link is missing its decryption key. Ask the agency for the full link.",
+        );
+      }
+      const key = await importLinkKey(k);
+      const decrypted = await decryptJson<{
+        title: string;
+        brief: Review["brief"];
+      }>(key, {
+        ciphertext: raw.encryptedBriefPayload,
+        iv: raw.encryptedBriefIv,
+      });
+      let resolvedResponse = raw.response;
+      if (
+        resolvedResponse &&
+        resolvedResponse.encryption_version === 1 &&
+        resolvedResponse.encrypted_payload &&
+        resolvedResponse.iv
+      ) {
+        const decResp = await decryptJson<{
+          comments: string;
+          section_comments: SectionComment[];
+        }>(key, {
+          ciphertext: resolvedResponse.encrypted_payload,
+          iv: resolvedResponse.iv,
+        });
+        resolvedResponse = {
+          ...resolvedResponse,
+          comments: decResp.comments || "",
+          section_comments: decResp.section_comments || [],
+        };
+      }
+      return {
+        title: decrypted.title,
+        brief: decrypted.brief,
+        versionDate: raw.versionDate,
+        expiresAt: raw.expiresAt,
+        branding: raw.branding,
+        encrypted: true,
+        response: resolvedResponse,
+      };
+    }
+    return raw as Review;
+  }
+
   useEffect(() => {
-    const t =
-      new URLSearchParams(window.location.hash.slice(1)).get("token") || "";
+    const hashParams = new URLSearchParams(window.location.hash.slice(1));
+    const t = hashParams.get("token") || "";
+    const k = hashParams.get("k") || "";
     setToken(t);
+    setLinkKeyParam(k);
     if (!t) {
       setError(
         "This review link is incomplete. Ask the agency for a new link.",
       );
       return;
     }
-    api<Review>("review/read", "POST", { token: t })
+    loadReview(t, k)
       .then(setData)
-      .catch((e) => setError(e.message));
+      .catch((e) => setError((e as Error).message));
   }, []);
 
   function updateSectionComment(
@@ -197,12 +268,49 @@ export default function ReviewPage() {
         ...c,
         comment: c.comment.trim(),
       }));
-      const response = await api<NonNullable<Review["response"]>>(
-        "review/respond",
-        "POST",
-        { ...fields, token, sectionComments },
-      );
-      setData({ ...data, response });
+      const rawComments = String(fields.comments || "");
+      if (data.encrypted && linkKeyParam) {
+        if (
+          fields.decision === "changes_requested" &&
+          !rawComments.trim() &&
+          !sectionComments.length
+        ) {
+          throw new Error("Describe the changes you need or add a section comment.");
+        }
+        const key = await importLinkKey(linkKeyParam);
+        const encrypted = await encryptJson(key, {
+          comments: rawComments,
+          section_comments: sectionComments,
+        });
+        const response = await api<ReviewResponseData>(
+          "review/respond",
+          "POST",
+          {
+            name: fields.name,
+            email: fields.email,
+            decision: fields.decision,
+            token,
+            comments: "",
+            encryptedPayload: encrypted.ciphertext,
+            iv: encrypted.iv,
+          },
+        );
+        setData({
+          ...data,
+          response: {
+            ...response,
+            comments: rawComments,
+            section_comments: sectionComments,
+          },
+        });
+      } else {
+        const response = await api<NonNullable<Review["response"]>>(
+          "review/respond",
+          "POST",
+          { ...fields, token, sectionComments },
+        );
+        setData({ ...data, response });
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -211,10 +319,17 @@ export default function ReviewPage() {
   }
 
   return (
-    <main className="review-page" style={portalBrandStyle(data?.branding)}>
+    <main className="review-page ph-no-capture" style={portalBrandStyle(data?.branding)}>
       <header className="review-header">
         <PortalBrand branding={data?.branding} />
-        <span>CLIENT REVIEW</span>
+        <div className="row" style={{ gap: 10 }}>
+          {data?.encrypted && (
+            <span className="vault-pill unlocked">
+              <ShieldCheck size={12} aria-hidden="true" /> End-to-End Encrypted
+            </span>
+          )}
+          <span>CLIENT REVIEW</span>
+        </div>
       </header>
       {error && !data && (
         <section className="card stack review-error" role="alert">
@@ -233,7 +348,7 @@ export default function ReviewPage() {
                 setBusy(true);
                 setError("");
                 try {
-                  setData(await api<Review>("review/read", "POST", { token }));
+                  setData(await loadReview(token, linkKeyParam));
                 } catch (error) {
                   setError((error as Error).message);
                 } finally {

@@ -69,6 +69,7 @@ export function searchProjectMemory(
   const matches: ProjectMemoryMatch[] = [];
 
   for (const seg of data.segments) {
+    if (seg.encryption_version === 1 || !seg.text) continue;
     const score = scoreText(`${seg.speaker} ${seg.text}`, searchTerms, trimmed);
     if (score > 0) {
       matches.push({
@@ -92,6 +93,7 @@ export function searchProjectMemory(
   }
 
   for (const v of latestByMeeting.values()) {
+    if (!v.content || !v.content.brief) continue;
     const mTitle = meetingMap.get(v.meeting_id) || "Meeting";
     const brief = v.content.brief;
     if (brief.overview) {
@@ -188,6 +190,7 @@ export function searchProjectMemory(
   }
 
   for (const intake of data.intakes) {
+    if (intake.encryption_version === 1 || !intake.answers) continue;
     for (const field of intakeFields) {
       const text = intake.answers[field];
       if (!text) continue;
@@ -261,36 +264,42 @@ export async function askProjectMemory(
   const contextPayload = {
     projectName: data.projectName,
     meetings: data.meetings.map((m) => ({ id: m.id, title: m.title, created_at: m.created_at })),
-    transcriptSegments: evidenceSegments.map((s) => ({
-      sourceId: s.id,
-      meetingId: s.meeting_id,
-      meetingTitle: meetingMap.get(s.meeting_id) || "Meeting",
-      timestamp: time(s.start_ms),
-      speaker: s.speaker,
-      text: s.text,
-    })),
-    briefsAndDecisions: Array.from(latestByMeeting.values()).map((v) => ({
-      sourceId: v.id,
-      meetingId: v.meeting_id,
-      meetingTitle: meetingMap.get(v.meeting_id) || "Meeting",
-      overview: v.content.brief.overview,
-      scope: v.content.brief.scope.map((x) => x.text),
-      deliverables: v.content.brief.deliverables.map((x) => x.text),
-      requirements: v.content.brief.requirements.map((x) => x.text),
-      decisions: v.content.decisions.map((x) => x.text),
-      tasks: v.content.tasks.map((t) => ({
-        text: t.text,
-        owner: t.owner,
-        deadline: t.deadline,
-        completed: t.completed,
+    transcriptSegments: evidenceSegments
+      .filter((s) => s.encryption_version !== 1 && Boolean(s.text))
+      .map((s) => ({
+        sourceId: s.id,
+        meetingId: s.meeting_id,
+        meetingTitle: meetingMap.get(s.meeting_id) || "Meeting",
+        timestamp: time(s.start_ms),
+        speaker: s.speaker,
+        text: s.text,
       })),
-    })),
-    intakes: data.intakes.map((i) => ({
-      sourceId: i.id,
-      submittedBy: i.name,
-      answers: i.answers,
-      customAnswers: i.custom_answers || {},
-    })),
+    briefsAndDecisions: Array.from(latestByMeeting.values())
+      .filter((v) => Boolean(v.content && v.content.brief))
+      .map((v) => ({
+        sourceId: v.id,
+        meetingId: v.meeting_id,
+        meetingTitle: meetingMap.get(v.meeting_id) || "Meeting",
+        overview: v.content.brief.overview,
+        scope: (v.content.brief.scope || []).map((x) => x.text),
+        deliverables: (v.content.brief.deliverables || []).map((x) => x.text),
+        requirements: (v.content.brief.requirements || []).map((x) => x.text),
+        decisions: (v.content.decisions || []).map((x) => x.text),
+        tasks: (v.content.tasks || []).map((t) => ({
+          text: t.text,
+          owner: t.owner,
+          deadline: t.deadline,
+          completed: t.completed,
+        })),
+      })),
+    intakes: data.intakes
+      .filter((i) => i.encryption_version !== 1 && Boolean(i.answers))
+      .map((i) => ({
+        sourceId: i.id,
+        submittedBy: i.name,
+        answers: i.answers,
+        customAnswers: i.custom_answers || {},
+      })),
   };
 
   const generated = await generateText({
@@ -341,9 +350,19 @@ export async function askProjectMemory(
     })
     .filter((c): c is NonNullable<typeof c> => c !== null);
 
+  const hasEncryptedRecords =
+    data.segments.some((s) => s.encryption_version === 1) ||
+    data.versions.some((v) => !v.content || !v.content.brief) ||
+    data.intakes.some((i) => i.encryption_version === 1);
+  const unansweredGaps = [...generated.output.unansweredGaps];
+  if (hasEncryptedRecords) {
+    unansweredGaps.push(
+      "End-to-end encrypted meetings in this project are excluded from server-side AI memory search because the server cannot decrypt them.",
+    );
+  }
   return {
     answer: generated.output.answer,
     citations,
-    unansweredGaps: generated.output.unansweredGaps,
+    unansweredGaps,
   };
 }

@@ -35,10 +35,13 @@ import { UploadMeeting } from "./upload-meeting";
 import { MeetingEditor } from "./meeting-editor";
 import { ProjectWorkspace } from "./project-workspace";
 import { PortalBrandingCard, WorkspaceTemplatesCard } from "./settings-customizations";
+import { SecurityVaultCard } from "./security-vault-card";
+import { VaultProvider, useVault } from "./vault-context";
 import { WorkspaceResource, workspaceScopeKey } from "@/lib/workspace-resource";
 import type { WorkspaceBranding } from "@/lib/branding-model";
 import type { WorkspaceTemplate } from "@/lib/template-model";
 import type { SectionComment } from "@/lib/review-model";
+import type { WorkspaceVaultMeta } from "@/lib/vault-model";
 
 // Clerk's mounted account controls must not differ from their server placeholder.
 const WorkspaceAccount = dynamic(() => import("./workspace-account"), {
@@ -64,12 +67,18 @@ type Response = {
   name?: string;
   comments?: string;
   section_comments?: SectionComment[];
+  encryption_version?: number;
+  encrypted_payload?: string | null;
+  iv?: string | null;
 };
 export type ReviewLink = {
   id: string;
   version_id: string;
   expires_at: string;
   revoked_at: string | null;
+  encryption_version?: number;
+  wrapped_link_key?: string | null;
+  wrapped_link_key_iv?: string | null;
   review_responses: Response[];
 };
 export type Bootstrap = {
@@ -103,10 +112,25 @@ export type Bootstrap = {
   }[];
   branding: WorkspaceBranding | null;
   templates: WorkspaceTemplate[];
+  vault?: WorkspaceVaultMeta | null;
   isAdmin: boolean;
   missing: string[];
   orgId: string;
 };
+function SidebarVaultStatus() {
+  const { isConfigured, isUnlocked, lockVault, openUnlockModal } = useVault();
+  if (!isConfigured) return null;
+  return (
+    <button
+      type="button"
+      className={`sidebar-vault-btn ${isUnlocked ? "unlocked" : "locked"}`}
+      onClick={isUnlocked ? lockVault : openUnlockModal}
+    >
+      <span>ZERO-KNOWLEDGE VAULT</span>
+      <strong>{isUnlocked ? "Unlocked · Click to lock" : "Locked · Click to unlock"}</strong>
+    </button>
+  );
+}
 export function Status({ value }: { value: string }) {
   return <span className={`badge ${value}`}>{value.replaceAll("_", " ")}</span>;
 }
@@ -200,6 +224,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
     </Link>
   ));
   return (
+    <VaultProvider orgId={orgId} vault={data?.vault ?? null} refresh={refresh}>
     <div className="shell">
       <a className="skip-link" href="#workspace-content">
         Skip to workspace
@@ -212,7 +237,8 @@ export function Workspace({ children }: { children: React.ReactNode }) {
           <div className="workspace-label">WORKSPACE</div>
           <nav aria-label="Workspace navigation">{navigation}</nav>
         </div>
-        <div className="sidebar-bottom">
+        <div className="sidebar-bottom stack" style={{ gap: 10 }}>
+          <SidebarVaultStatus />
           <Link className="sidebar-help" href="/how-it-works">
             <span>THE CLIENTBRIEF FIELD GUIDE</span>
             <strong>
@@ -279,7 +305,12 @@ export function Workspace({ children }: { children: React.ReactNode }) {
               ) : section === "new" ? (
                 <UploadMeeting data={data} />
               ) : section === "meetings" && path[1] ? (
-                <MeetingEditor key={path[1]} id={path[1]} templates={data.templates || []} />
+                <MeetingEditor
+                  key={path[1]}
+                  id={path[1]}
+                  templates={data.templates || []}
+                  branding={data.branding}
+                />
               ) : section === "meetings" ? (
                 <>
                   <PageTitle
@@ -330,6 +361,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
         </div>
       </dialog>
     </div>
+    </VaultProvider>
   );
 }
 function PageTitle({ title, subtitle }: { title: string; subtitle: string }) {
@@ -921,6 +953,7 @@ function Settings({
       <WorkspacePlan className="card">
         <CheckoutComingSoon />
       </WorkspacePlan>
+      <SecurityVaultCard isAdmin={data.isAdmin} refresh={refresh} />
       <PortalBrandingCard
         key={`${data.orgId}:${data.branding?.display_name || ""}:${data.branding?.accent_color || ""}:${data.branding?.logo_url || ""}:${data.branding?.footer_note || ""}`}
         branding={data.branding}

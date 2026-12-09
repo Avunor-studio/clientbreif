@@ -1,9 +1,16 @@
 "use client";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowUpRight, ClipboardList, Copy, Download, FileDiff, Plus, RefreshCw, Search, Sparkles } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, ClipboardList, Copy, Download, FileDiff, KeyRound, Lock, Plus, RefreshCw, Search, ShieldCheck, Sparkles } from "lucide-react";
 import { Button } from "./ui/button";
+import { useVault } from "./vault-context";
 import { api } from "@/lib/browser-api";
+import {
+  decryptJson,
+  encryptJson,
+  generateLinkKey,
+  importLinkKey,
+} from "@/lib/crypto-vault";
 import { intakeFields, intakeLabels, type IntakeResponse, type IntakePrep } from "@/lib/intake-model";
 import { changeRequestMarkdown, type ScopeChange } from "@/lib/scope-model";
 import type { Output } from "@/lib/model";
@@ -12,8 +19,16 @@ import { time } from "@/lib/utils";
 type ProjectRun = { id: string; kind: "intake_prep" | "scope_check"; status: string; error: string | null; intake_response_id: string | null; meeting_id: string | null; baseline_version_id: string | null; transcript_revision: number | null; created_at: string; result: IntakePrep | { changes: unknown[] } | null };
 type ProjectDetail = {
   project: { id: string; name: string; description: string };
-  links: { id: string; expires_at: string; revoked_at: string | null; created_at: string }[];
-  intakes: IntakeResponse[]; runs: ProjectRun[]; changes: ScopeChange[];
+  links: {
+    id: string;
+    expires_at: string;
+    revoked_at: string | null;
+    created_at: string;
+    encryption_version?: number;
+    wrapped_link_key?: string | null;
+    wrapped_link_key_iv?: string | null;
+  }[];
+  intakes: (IntakeResponse & { decrypted?: boolean })[]; runs: ProjectRun[]; changes: ScopeChange[];
   meetings: { id: string; title: string; transcript_revision: number; created_at: string }[];
   baselines: { id: string; meeting_id: string; created_at: string; content: Output }[]; isAdmin: boolean;
 };
@@ -56,6 +71,7 @@ type MemoryAnswer = {
 };
 
 export function ProjectWorkspace({ id }: { id: string }) {
+  const { isConfigured: vaultConfigured, dek, openUnlockModal } = useVault();
   const [data, setData] = useState<ProjectDetail | null>(null);
   const [tab, setTab] = useState<"intake" | "scope" | "memory">("intake");
   const [error, setError] = useState(""); const [notice, setNotice] = useState(""); const [busy, setBusy] = useState(false);
@@ -77,11 +93,58 @@ export function ProjectWorkspace({ id }: { id: string }) {
   }
   const load = useCallback(async () => {
     const next = await api<ProjectDetail>(`projects/${id}`);
+    const linkMap = new Map(next.links.map((l) => [l.id, l]));
+    const hydratedIntakes = dek
+      ? await Promise.all(
+          next.intakes.map(async (item) => {
+            if (item.encryption_version === 1 && item.encrypted_payload && item.iv) {
+              const linkMeta = linkMap.get(item.link_id);
+              if (!linkMeta?.wrapped_link_key || !linkMeta.wrapped_link_key_iv) {
+                return { ...item, decrypted: false };
+              }
+              try {
+                const unwrapped = await decryptJson<{ k: string }>(dek, {
+                  ciphertext: linkMeta.wrapped_link_key,
+                  iv: linkMeta.wrapped_link_key_iv,
+                });
+                const linkKey = await importLinkKey(unwrapped.k);
+                const plain = await decryptJson<{
+                  answers: IntakeResponse["answers"];
+                  custom_answers?: Record<string, string>;
+                }>(linkKey, {
+                  ciphertext: item.encrypted_payload,
+                  iv: item.iv,
+                });
+                return {
+                  ...item,
+                  answers: plain.answers,
+                  custom_answers: plain.custom_answers || {},
+                  decrypted: true,
+                };
+              } catch {
+                return { ...item, decrypted: false };
+              }
+            }
+            return { ...item, decrypted: true };
+          }),
+        )
+      : next.intakes.map((item) => ({
+          ...item,
+          decrypted: item.encryption_version !== 1,
+        }));
     // Background refresh must not replace another open, unsaved review form.
-    setData((previous) => ({ ...next, changes: next.changes.map((change) => dirtyReviews.current.has(change.id) ? previous?.changes.find((c) => c.id === change.id) || change : change) }));
+    setData((previous) => ({
+      ...next,
+      intakes: hydratedIntakes,
+      changes: next.changes.map((change) =>
+        dirtyReviews.current.has(change.id)
+          ? previous?.changes.find((c) => c.id === change.id) || change
+          : change,
+      ),
+    }));
     setIntakeId((value) => value || next.intakes[0]?.id || "");
     setBaselineId((value) => value || next.baselines[0]?.id || "");
-  }, [id]);
+  }, [id, dek]);
   useEffect(() => { void load().catch((e) => setError(e.message)); }, [load]);
   const active = data?.runs.some((r) => r.status === "active");
   useEffect(() => {
@@ -125,21 +188,40 @@ export function ProjectWorkspace({ id }: { id: string }) {
     {error && <p className="notice error" role="alert">{error}</p>}{notice && <p className="notice" role="status">{notice}</p>}
     {/* Keep forms mounted across tab switches so unsaved agency notes are preserved. */}
     <div hidden={tab !== "intake"} className="stack">
-      <section className="card stack"><div className="row between"><div><span className="eyebrow">01 / COLLECT CONTEXT</span><h2>A better first conversation.</h2></div>{data.isAdmin && <Button disabled={busy} onClick={() => void action(async () => { const result = await api<{ url: string }>(`projects/${id}/intake-links`, "POST", {}); setShareUrl(result.url); await load(); })}><Plus size={15} /> Create intake link</Button>}</div>
+      <section className="card stack"><div className="row between"><div><span className="eyebrow">01 / COLLECT CONTEXT</span><h2>A better first conversation.</h2></div>{data.isAdmin && <Button disabled={busy} onClick={() => void action(async () => {
+        if (vaultConfigured) {
+          if (!dek) {
+            openUnlockModal();
+            throw new Error("Unlock your Zero-Knowledge Vault to create an encrypted intake link.");
+          }
+          const { keyParam } = await generateLinkKey();
+          const wrapped = await encryptJson(dek, { k: keyParam });
+          const result = await api<{ url: string }>(`projects/${id}/intake-links`, "POST", {
+            wrappedLinkKey: wrapped.ciphertext,
+            wrappedLinkKeyIv: wrapped.iv,
+          });
+          setShareUrl(`${result.url}&k=${keyParam}`);
+          setNotice("Zero-knowledge intake link created. Client answers will be AES-256-GCM encrypted in their browser.");
+        } else {
+          const result = await api<{ url: string }>(`projects/${id}/intake-links`, "POST", {});
+          setShareUrl(result.url);
+        }
+        await load();
+      })}><Plus size={15} /> Create intake link</Button>}</div>
         <p className="muted">Ask about goals, audience, deliverables, budget, timeline, references, and the decision maker. Each link accepts one response and expires after seven days.</p>
         {!data.isAdmin && <p className="small muted">An agency admin can create or revoke client links.</p>}
         {shareUrl && <div className="link-share"><label className="label">New intake link<input className="input" readOnly value={shareUrl} onFocus={(e) => e.target.select()} /></label><div className="row"><Button variant="outline" onClick={() => void action(async () => { await navigator.clipboard.writeText(shareUrl); setNotice("Intake link copied. Send it to your client."); })}><Copy size={14} /> Copy link</Button><a className="btn btn-outline" href={shareUrl} target="_blank" rel="noreferrer">Open form <ArrowUpRight size={14} /></a></div><p className="small muted">Copy this link now. The full link is not stored and cannot be recovered later.</p></div>}
         {data.links.length > 0 && <details><summary>Manage intake links ({data.links.length})</summary><div className="stack">{data.links.map((link) => { const submitted = data.intakes.some((i) => i.link_id === link.id); const activeLink = !link.revoked_at && Date.parse(link.expires_at) > Date.now(); return <div className="list-item row between" key={link.id}><div><strong>{submitted ? "Submitted" : link.revoked_at ? "Revoked" : activeLink ? "Awaiting answers" : "Expired"}</strong><p className="muted small">Created {new Date(link.created_at).toLocaleString()} · Expires {new Date(link.expires_at).toLocaleDateString()}</p></div>{data.isAdmin && activeLink && <Button variant="ghost" disabled={busy} onClick={() => void action(async () => { await api(`projects/${id}/intake-links/${link.id}`, "DELETE"); setShareUrl(""); await load(); })}>Revoke link</Button>}</div>; })}</div></details>}
       </section>
       {!intake ? <section className="card empty"><ClipboardList size={30} /><h2>Client context starts here.</h2><p className="muted">Create a link, send it to your client, then refresh to see their answers.</p></section>
-      : <div className="project-feature-grid"><section className="card stack"><span className="eyebrow">02 / CLIENT ANSWERS</span><label className="label">Submission<select value={intakeId} onChange={(e) => setIntakeId(e.target.value)}>{data.intakes.map((i) => <option key={i.id} value={i.id}>{i.name} · {new Date(i.created_at).toLocaleString()}</option>)}</select></label><p className="small muted">{intake.name} · {intake.email}<br />Self-reported details. Client requests are not approved commitments.</p><dl className="intake-answers">{intakeFields.map((field) => <div key={field}><dt>{intakeLabels[field]}</dt><dd>{intake.answers[field] || <span className="muted">Not provided</span>}</dd></div>)}{Object.entries(intake.custom_answers || {}).map(([key, value]) => <div key={`custom:${key}`}><dt>{key.replaceAll("_", " ")}</dt><dd>{value || <span className="muted">Not provided</span>}</dd></div>)}</dl><p className="notice small">To include these answers in a brief, open a project meeting and choose this submission under “Intake context”. Source labels will distinguish intake answers from the recording.</p></section>
-        <section className="card stack"><span className="eyebrow">03 / PREPARE THE CALL</span><h2>Go in with better questions.</h2><p className="muted small">Draft an agenda and questions from this submission. Review them before the call.</p><Button disabled={busy || prepRun?.status === "active" || !!prep} onClick={() => void action(async () => { await api(`projects/${id}/prepare`, "POST", { intakeId }); await load(); })}>{prepRun?.status === "active" ? "Preparing agenda…" : prep ? "Agenda ready" : prepRun?.status === "failed" ? "Retry agenda" : "Draft discovery agenda"}</Button>{prepRun?.error && <p className="notice error">{prepRun.error}</p>}
+      : <div className="project-feature-grid"><section className="card stack ph-no-capture"><div className="row between"><span className="eyebrow">02 / CLIENT ANSWERS</span>{intake.encryption_version === 1 && <span className="vault-pill unlocked"><ShieldCheck size={11} aria-hidden="true" /> End-to-End Encrypted</span>}</div><label className="label">Submission<select value={intakeId} onChange={(e) => setIntakeId(e.target.value)}>{data.intakes.map((i) => <option key={i.id} value={i.id}>{i.name} · {new Date(i.created_at).toLocaleString()}</option>)}</select></label><p className="small muted">{intake.name} · {intake.email}<br />Self-reported details. Client requests are not approved commitments.</p>{intake.encryption_version === 1 && !intake.decrypted ? <div className="notice stack" style={{ gap: 10 }}><p className="small row" style={{ gap: 6 }}><Lock size={14} aria-hidden="true" /> This client intake submission is end-to-end encrypted. Unlock your workspace vault locally to read it.</p><div><Button type="button" size="sm" onClick={openUnlockModal}><KeyRound size={14} /> Unlock encrypted workspace</Button></div></div> : <dl className="intake-answers">{intakeFields.map((field) => <div key={field}><dt>{intakeLabels[field]}</dt><dd>{intake.answers?.[field] || <span className="muted">Not provided</span>}</dd></div>)}{Object.entries(intake.custom_answers || {}).map(([key, value]) => <div key={`custom:${key}`}><dt>{key.replaceAll("_", " ")}</dt><dd>{value || <span className="muted">Not provided</span>}</dd></div>)}</dl>}<p className="notice small">To include these answers in a brief, open a project meeting and choose this submission under “Intake context”. Source labels will distinguish intake answers from the recording.</p></section>
+        <section className="card stack"><span className="eyebrow">03 / PREPARE THE CALL</span><h2>Go in with better questions.</h2><p className="muted small">Draft an agenda and questions from this submission. Review them before the call.</p>{intake.encryption_version === 1 ? <p className="notice small">Background server agenda prep is disabled for end-to-end encrypted intake submissions because ClientBrief cannot decrypt them. You can still attach this decrypted intake when generating an ephemeral brief inside a meeting.</p> : <Button disabled={busy || prepRun?.status === "active" || !!prep} onClick={() => void action(async () => { await api(`projects/${id}/prepare`, "POST", { intakeId }); await load(); })}>{prepRun?.status === "active" ? "Preparing agenda…" : prep ? "Agenda ready" : prepRun?.status === "failed" ? "Retry agenda" : "Draft discovery agenda"}</Button>}{prepRun?.error && <p className="notice error">{prepRun.error}</p>}
           {prep && <><ol className="prep-agenda">{prep.agenda.map((item, index) => <li key={index}><h3>{item.topic}</h3><p>{item.purpose}</p><span className="small muted">Intake: {item.fields.map((f) => intakeLabels[f]).join(" · ")}</span></li>)}</ol><h3>Questions to clarify</h3><ul className="prep-questions">{prep.questions.map((q, i) => <li key={i}>{q.question}<span className="small muted"> — {intakeLabels[q.field]}</span></li>)}</ul><Button variant="outline" onClick={() => void action(async () => { await navigator.clipboard.writeText([...prep.agenda.map((a, i) => `${i + 1}. ${a.topic}\n${a.purpose}`), "Questions", ...prep.questions.map((q) => `- ${q.question}`)].join("\n\n")); setNotice("Discovery agenda copied."); })}><Copy size={14} /> Copy agenda</Button></>}
         </section></div>}
     </div>
     <div hidden={tab !== "scope"} className="stack">
       <section className="card stack"><span className="eyebrow">01 / COMPARE WITH WHAT WAS APPROVED</span><h2>Spot a change before it becomes extra work.</h2><p className="muted">Compare a later meeting with an exact approved brief. Suggestions need your review. Fees and schedule impacts are left for your team to assess.</p>
-        {!data.baselines.length ? <p className="notice">Share a saved brief and receive client approval first. That approved version becomes the comparison baseline.</p> : <><div className="grid2"><label className="label">Approved brief<select value={baselineId} onChange={(e) => { setBaselineId(e.target.value); setMeetingId(""); }}>{data.baselines.map((v) => <option value={v.id} key={v.id}>{data.meetings.find((m) => m.id === v.meeting_id)?.title} · {new Date(v.created_at).toLocaleString()} · {v.id.slice(0, 8)}</option>)}</select></label><label className="label">Meeting to compare<select value={meetingId} onChange={(e) => setMeetingId(e.target.value)}><option value="">Choose a meeting with a saved transcript</option>{data.meetings.filter((m) => m.transcript_revision > 0 && m.id !== baseline?.meeting_id).map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}</select></label></div><div className="row"><Button disabled={busy || !meetingId || !baselineId} onClick={() => void action(startComparison)}><FileDiff size={15} /> Check for scope changes</Button><span className="small muted">Saved transcript only · repeated checks reuse the same result</span></div>{baseline && <details><summary>View selected approved scope</summary><p>{baseline.content.brief.overview}</p>{(["scope", "deliverables", "requirements"] as const).map((field) => <section key={field}><h3>{field}</h3><ul>{baseline.content.brief[field].map((item, i) => <li key={i}>{item.text}</li>)}</ul></section>)}<Link className="text-link" href={`/app/meetings/${baseline.meeting_id}?version=${baseline.id}`}>Open approved version ↗</Link></details>}</>}
+        {!data.baselines.length ? <p className="notice">Share a saved brief and receive client approval first. That approved version becomes the comparison baseline.</p> : <><div className="grid2"><label className="label">Approved brief<select value={baselineId} onChange={(e) => { setBaselineId(e.target.value); setMeetingId(""); }}>{data.baselines.map((v) => <option value={v.id} key={v.id}>{data.meetings.find((m) => m.id === v.meeting_id)?.title} · {new Date(v.created_at).toLocaleString()} · {v.id.slice(0, 8)}</option>)}</select></label><label className="label">Meeting to compare<select value={meetingId} onChange={(e) => setMeetingId(e.target.value)}><option value="">Choose a meeting with a saved transcript</option>{data.meetings.filter((m) => m.transcript_revision > 0 && m.id !== baseline?.meeting_id).map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}</select></label></div><div className="row"><Button disabled={busy || !meetingId || !baselineId} onClick={() => void action(startComparison)}><FileDiff size={15} /> Check for scope changes</Button><span className="small muted">Saved transcript only · repeated checks reuse the same result</span></div>{baseline && <details><summary>View selected approved scope</summary>{baseline.content?.brief ? <><p>{baseline.content.brief.overview}</p>{(["scope", "deliverables", "requirements"] as const).map((field) => <section key={field}><h3>{field}</h3><ul>{baseline.content.brief[field].map((item, i) => <li key={i}>{item.text}</li>)}</ul></section>)}</> : <p className="small muted">This approved baseline is end-to-end encrypted. Open the meeting workspace with your unlocked vault to inspect its decrypted scope.</p>}<Link className="text-link" href={`/app/meetings/${baseline.meeting_id}?version=${baseline.id}`}>Open approved version ↗</Link></details>}</>}
       </section>
       {scopeRuns.length > 0 && <section className="stack"><div className="card stack"><label className="label">Comparison history<select value={currentRun?.id || ""} onChange={(e) => { if (canChangeComparison()) setRunId(e.target.value); }}>{scopeRuns.map((r) => <option key={r.id} value={r.id}>{data.meetings.find((m) => m.id === r.meeting_id)?.title || "Meeting"} · {new Date(r.created_at).toLocaleString()} · {r.status}</option>)}</select></label>{currentRun?.status === "active" && <p role="status">Comparing the saved transcript with the approved brief… You can leave this page while it runs.</p>}{currentRun?.error && <p className="notice error" role="alert">{currentRun.error}</p>}{["failed", "cancelled"].includes(currentRun?.status || "") && <Button variant="outline" disabled={busy} onClick={() => void action(async () => { const result = await api<{ runId: string }>(`projects/${id}/scope-check`, "POST", { baselineId: currentRun?.baseline_version_id, meetingId: currentRun?.meeting_id }); setRunId(result.runId); await load(); })}>Retry comparison using current transcript</Button>}{stale && <p className="notice">The transcript has changed since this comparison. Evidence below is a saved snapshot. Run a new comparison before acting on these suggestions.</p>}{currentRun?.status === "completed" && !changes.length && <p className="notice">No scope changes were identified. Review the meeting if you expected a change; AI can miss details.</p>}{confirmed.length > 0 && currentRun && <div className="row between"><p className="small muted">{confirmed.length} confirmed by your agency · draft uses saved reviews · client approval still required</p><div className="row"><a className="btn btn-outline" download href={`/api/projects/${id}/change-order-pdf?runId=${currentRun.id}`}><Download size={14} /> Change Order PDF</a><Button variant="outline" disabled={stale || busy} onClick={() => void action(async () => { await navigator.clipboard.writeText(changeRequestMarkdown(data.project.name, changes)); setNotice("Change-request draft copied. Review and send it manually."); })}><Copy size={14} /> Copy change-request draft</Button></div></div>}</div>
         {changes.map((change) => <ScopeReview key={`${change.id}:${change.revision}`} change={change} projectId={id} stale={Boolean(stale)} onSaved={load} onDirty={trackDirty} />)}

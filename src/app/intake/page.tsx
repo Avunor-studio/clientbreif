@@ -1,8 +1,10 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import { ShieldCheck } from "lucide-react";
 import { PortalBrand, portalBrandStyle } from "@/components/portal-brand";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/browser-api";
+import { encryptJson, importLinkKey } from "@/lib/crypto-vault";
 import { intakeFields, intakeLabels, type IntakeAnswers } from "@/lib/intake-model";
 import type { WorkspaceBranding } from "@/lib/branding-model";
 import type { IntakeQuestionDef } from "@/lib/template-model";
@@ -11,6 +13,7 @@ type Invite = {
   projectName: string;
   expiresAt: string;
   submitted: boolean;
+  encrypted?: boolean;
   branding?: WorkspaceBranding | null;
   customQuestions?: IntakeQuestionDef[];
 };
@@ -25,19 +28,37 @@ const hints: Record<keyof IntakeAnswers, string> = {
 };
 export default function IntakePage() {
   const [token, setToken] = useState("");
+  const [linkKeyParam, setLinkKeyParam] = useState("");
   const [invite, setInvite] = useState<Invite | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
-  const load = useCallback(async (value: string) => {
+  const load = useCallback(async (value: string, keyParam: string) => {
     setError("");
     if (!/^[a-f0-9]{64}$/.test(value)) { setError("This link is incomplete. Ask the agency for a new intake link."); return; }
     setBusy(true);
-    try { setInvite(await api<Invite>("intake/read", "POST", { token: value })); }
+    try {
+      const next = await api<Invite>("intake/read", "POST", { token: value });
+      if (next.encrypted && !keyParam) {
+        setError("This end-to-end encrypted intake link is missing its decryption key. Ask the agency for the full link.");
+        return;
+      }
+      if (next.encrypted && keyParam) {
+        await importLinkKey(keyParam);
+      }
+      setInvite(next);
+    }
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }, []);
-  useEffect(() => { const value = new URLSearchParams(window.location.hash.slice(1)).get("token") || ""; setToken(value); void load(value); }, [load]);
+  useEffect(() => {
+    const hashParams = new URLSearchParams(window.location.hash.slice(1));
+    const value = hashParams.get("token") || "";
+    const k = hashParams.get("k") || "";
+    setToken(value);
+    setLinkKeyParam(k);
+    void load(value, k);
+  }, [load]);
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -50,23 +71,55 @@ export default function IntakePage() {
     const customAnswers = Object.fromEntries(
       (invite.customQuestions || []).map((q) => [q.key, String(form.get(`custom:${q.key}`) || "")]),
     );
+    const answers = Object.fromEntries(
+      intakeFields.map((key) => [key, String(form.get(key) || "").trim()]),
+    );
     setBusy(true); setError("");
     try {
-      await api("intake/submit", "POST", {
-        token,
-        name: form.get("name"),
-        email: form.get("email"),
-        consent: form.get("consent") === "on",
-        answers: Object.fromEntries(intakeFields.map((key) => [key, form.get(key) || ""])),
-        ...(invite.customQuestions?.length ? { customAnswers } : {}),
-      });
+      if (invite.encrypted) {
+        if (!linkKeyParam) {
+          throw new Error("Missing encryption key in intake link. Ask the agency for the full link.");
+        }
+        const key = await importLinkKey(linkKeyParam);
+        const enc = await encryptJson(key, {
+          answers,
+          custom_answers: customAnswers,
+        });
+        await api("intake/submit", "POST", {
+          token,
+          name: form.get("name"),
+          email: form.get("email"),
+          consent: form.get("consent") === "on",
+          encryptedPayload: enc.ciphertext,
+          iv: enc.iv,
+        });
+      } else {
+        await api("intake/submit", "POST", {
+          token,
+          name: form.get("name"),
+          email: form.get("email"),
+          consent: form.get("consent") === "on",
+          answers,
+          ...(invite.customQuestions?.length ? { customAnswers } : {}),
+        });
+      }
       setInvite({ ...invite, submitted: true }); setDirty(false);
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
-  return <main className="review-page intake-page" style={portalBrandStyle(invite?.branding)}>
-    <header className="review-header"><PortalBrand branding={invite?.branding} /><span>PROJECT INTAKE</span></header>
-    {error && <div className="notice error" role="alert"><p>{error}</p>{!invite && token && <Button variant="outline" disabled={busy} onClick={() => void load(token)}>Try again</Button>}</div>}
+  return <main className="review-page intake-page ph-no-capture" style={portalBrandStyle(invite?.branding)}>
+    <header className="review-header">
+      <PortalBrand branding={invite?.branding} />
+      <div className="row" style={{ gap: 10 }}>
+        {invite?.encrypted && (
+          <span className="vault-pill unlocked">
+            <ShieldCheck size={12} aria-hidden="true" /> End-to-End Encrypted
+          </span>
+        )}
+        <span>PROJECT INTAKE</span>
+      </div>
+    </header>
+    {error && <div className="notice error" role="alert"><p>{error}</p>{!invite && token && <Button variant="outline" disabled={busy} onClick={() => void load(token, linkKeyParam)}>Try again</Button>}</div>}
     {!invite && !error && <p role="status">Opening your intake form…</p>}
     {invite && <>
       <div className="review-title"><span className="eyebrow">BEFORE THE FIRST CONVERSATION</span><h1>{invite.projectName}</h1><p className="muted">A little context helps your agency ask better questions.</p></div>

@@ -12,10 +12,21 @@ import { publicIntake, projectFeature } from "@/lib/project-api";
 import type { IntakeResponse } from "@/lib/intake-model";
 import { brandingInputSchema, type WorkspaceBranding } from "@/lib/branding-model";
 import { templateInputSchema, type WorkspaceTemplate } from "@/lib/template-model";
-import { languageModeSchema, outputLanguageSchema } from "@/lib/language-model";
+import { languageModeSchema, outputLanguageSchema, languageLabel } from "@/lib/language-model";
 import { sectionCommentsSchema, type SectionComment } from "@/lib/review-model";
 import { renderBriefPdf } from "@/lib/pdf-export";
 import { captureServerEvent } from "@/lib/posthog-server";
+import { ephemeralGenerateOutputs } from "@/lib/processing";
+import {
+  encryptedTranscriptRequestSchema,
+  encryptedVersionRequestSchema,
+  ephemeralGenerateRequestSchema,
+  meetingVisibilitySchema,
+  vaultInitSchema,
+  vaultUpdateSchema,
+  type SecurityAuditLog,
+  type WorkspaceVaultMeta,
+} from "@/lib/vault-model";
 import {
   idSchema,
   outputSchema,
@@ -51,20 +62,85 @@ const projectSchema = z.object({
   template_id: idSchema.nullable().optional(),
 });
 
+async function hasWorkspaceVault(
+  db: { from?: (table: string) => unknown } | null | undefined,
+  organizationId: string,
+): Promise<boolean> {
+  if (!db || typeof db.from !== "function") return false;
+  try {
+    const query = db.from("workspace_vaults") as {
+      select?: (cols: string) => {
+        eq: (col: string, val: string) => {
+          maybeSingle: () => Promise<{ data: unknown; error: { code?: string; message?: string } | null }>;
+        };
+      };
+    };
+    if (!query || typeof query.select !== "function") return false;
+    const res = await query
+      .select("organization_id")
+      .eq("organization_id", organizationId)
+      .maybeSingle();
+    if (res.error) {
+      if (isMissingSchemaError(res.error)) return false;
+      throw new Error(res.error.message || "Failed to check workspace vault status.");
+    }
+    return Boolean(res.data);
+  } catch (error) {
+    if (error instanceof Error && /Failed to check workspace vault status/.test(error.message)) {
+      throw error;
+    }
+    return false;
+  }
+}
+
+async function logSecurityAudit(
+  organizationId: string,
+  actorUserId: string | null,
+  action: string,
+  resourceType: string,
+  resourceId: string | null = null,
+  metadata: Record<string, unknown> = {},
+) {
+  try {
+    const res = await adminDb().from("security_audit_logs").insert({
+      organization_id: organizationId,
+      actor_user_id: actorUserId,
+      action,
+      resource_type: resourceType,
+      resource_id: resourceId,
+      metadata,
+    });
+    if (res.error && !isMissingSchemaError(res.error)) {
+      console.warn("security_audit.failed", { action, message: res.error.message });
+    }
+  } catch {
+    // Audit logging must not break primary workspace actions or minimal unit test mocks.
+  }
+}
+
 async function reviewRead(token: string) {
   const db = adminDb();
-  const link = checked(
-    await db
+  let linkQuery = await db
+    .from("review_links")
+    .select("id,organization_id,version_id,expires_at,revoked_at,encryption_version,encrypted_brief_payload,encrypted_brief_iv")
+    .eq("token_hash", hash(token))
+    .maybeSingle();
+  if (linkQuery.error && isMissingSchemaError(linkQuery.error)) {
+    linkQuery = (await db
       .from("review_links")
       .select("id,organization_id,version_id,expires_at,revoked_at")
       .eq("token_hash", hash(token))
-      .maybeSingle(),
-  ) as {
+      .maybeSingle()) as typeof linkQuery;
+  }
+  const link = checked(linkQuery) as {
     id: string;
     organization_id?: string;
     version_id: string;
     expires_at: string;
     revoked_at: string | null;
+    encryption_version?: number;
+    encrypted_brief_payload?: string | null;
+    encrypted_brief_iv?: string | null;
   } | null;
   if (!link || link.revoked_at || new Date(link.expires_at) <= new Date())
     throw new HttpError(410, "This review link has expired or been revoked.");
@@ -86,7 +162,7 @@ async function reviewRead(token: string) {
     throw new HttpError(410, "This brief is no longer available.");
   let responseQuery = await db
     .from("review_responses")
-    .select("decision,comments,section_comments,created_at,name")
+    .select("decision,comments,section_comments,encryption_version,encrypted_payload,iv,created_at,name")
     .eq("link_id", link.id)
     .maybeSingle();
   if (responseQuery.error && isMissingSchemaError(responseQuery.error)) {
@@ -110,7 +186,24 @@ async function reviewRead(token: string) {
       branding = (brandingRes.data as WorkspaceBranding | null) ?? null;
     }
   }
-  const brief = v.content.brief as Output["brief"];
+  if (
+    link.encryption_version === 1 &&
+    link.encrypted_brief_payload &&
+    link.encrypted_brief_iv
+  ) {
+    return {
+      encryptionVersion: 1,
+      encryptedBriefPayload: link.encrypted_brief_payload,
+      encryptedBriefIv: link.encrypted_brief_iv,
+      versionDate: v.created_at,
+      expiresAt: link.expires_at,
+      response,
+      ...(branding ? { branding } : {}),
+    };
+  }
+  const brief = (v.content as { brief?: Output["brief"] } | null)?.brief;
+  if (!brief)
+    throw new HttpError(410, "This brief is no longer available.");
   return {
     title: m.title,
     brief: {
@@ -141,8 +234,12 @@ async function handle(
     const method = req.method;
     if (method !== "GET") {
       const origin = req.headers.get("origin");
+      const fetchSite = req.headers.get("sec-fetch-site");
       const allowed = new URL(process.env.APP_URL || req.url).origin;
-      if (origin && origin !== allowed)
+      if (
+        (origin && (origin === "null" || origin !== allowed)) ||
+        fetchSite === "cross-site"
+      )
         throw new HttpError(403, "Request origin is not allowed.");
       if (Number(req.headers.get("content-length") || 0) > MAX_JSON_BODY_BYTES)
         throw new HttpError(413, "Request is too large.");
@@ -165,33 +262,61 @@ async function handle(
             decision: z.enum(["approved", "changes_requested"]),
             comments: z.string().max(5000).default(""),
             sectionComments: sectionCommentsSchema.optional(),
+            encryptedPayload: z.string().min(16).max(500_000).optional(),
+            iv: z.string().min(8).max(128).optional(),
           })
           .parse(body);
+        const isEncrypted = Boolean(input.encryptedPayload && input.iv);
         const sectionComments = input.sectionComments || [];
         if (
+          !isEncrypted &&
           input.decision === "changes_requested" &&
           !input.comments.trim() &&
           !sectionComments.length
         )
           throw new HttpError(400, "Describe the changes you need or add a section comment.");
-        await reviewRead(token);
+        const reviewData = await reviewRead(token);
+        const linkIsEncrypted =
+          "encryptionVersion" in reviewData && reviewData.encryptionVersion === 1;
+        if (linkIsEncrypted && !isEncrypted) {
+          throw new HttpError(
+            400,
+            "Encrypted review links require an encrypted response payload.",
+          );
+        }
+        if (!linkIsEncrypted && isEncrypted) {
+          throw new HttpError(
+            400,
+            "Standard review links do not accept encrypted payloads.",
+          );
+        }
         const response = checked(
           await adminDb().rpc("submit_review", {
             p_hash: hash(token),
             p_name: input.name,
             p_email: input.email,
             p_decision: input.decision,
-            p_comments: input.comments,
-            ...(sectionComments.length ? { p_section_comments: sectionComments } : {}),
+            p_comments: isEncrypted ? "" : input.comments,
+            ...(sectionComments.length && !isEncrypted ? { p_section_comments: sectionComments } : {}),
+            ...(isEncrypted
+              ? { p_encrypted_payload: input.encryptedPayload, p_iv: input.iv }
+              : {}),
           }),
         );
-        const reviewMeta = response as { link_id?: string; organization_id?: string };
+        const reviewMeta = response as {
+          link_id?: string;
+          organization_id?: string;
+          encryption_version?: number;
+          encrypted_payload?: string | null;
+          iv?: string | null;
+        };
         captureServerEvent({
           distinctId: `review_link_${reviewMeta.link_id || "public"}`,
           event: "client_review_submitted",
           organizationId: reviewMeta.organization_id,
           properties: {
             decision: response.decision,
+            encrypted: isEncrypted,
             section_comment_count: sectionComments.length,
             has_general_comment: Boolean(input.comments.trim()),
           },
@@ -200,6 +325,13 @@ async function handle(
           decision: response.decision,
           comments: response.comments,
           section_comments: response.section_comments || [],
+          ...(reviewMeta.encryption_version === 1
+            ? {
+                encryption_version: 1,
+                encrypted_payload: reviewMeta.encrypted_payload,
+                iv: reviewMeta.iv,
+              }
+            : {}),
           name: response.name,
           created_at: response.created_at,
         });
@@ -266,7 +398,7 @@ async function handle(
       ]);
       const [clients, projects, meetings, links, versions, runs, cleanup, projectRuns, allowance] =
         results.map(checked);
-      const [brandingRes, templatesRes] = await Promise.all([
+      const [brandingRes, templatesRes, vaultRes] = await Promise.all([
         db
           .from("workspace_branding")
           .select("display_name,logo_url,accent_color,footer_note")
@@ -278,6 +410,11 @@ async function handle(
           .eq("organization_id", organization_id)
           .order("is_default", { ascending: false })
           .order("created_at", { ascending: false }),
+        db
+          .from("workspace_vaults")
+          .select("organization_id,kdf_salt,kdf_iterations,wrapped_dek,wrapped_dek_iv,recovery_wrapped_dek,recovery_wrapped_dek_iv,auto_delete_audio,key_version,created_at,updated_at")
+          .eq("organization_id", organization_id)
+          .maybeSingle(),
       ]);
       const branding = brandingRes.error
         ? isMissingSchemaError(brandingRes.error)
@@ -289,6 +426,11 @@ async function handle(
           ? []
           : checked(templatesRes)
         : (templatesRes.data as WorkspaceTemplate[]);
+      const vault = vaultRes.error
+        ? isMissingSchemaError(vaultRes.error)
+          ? null
+          : checked(vaultRes)
+        : (vaultRes.data as WorkspaceVaultMeta | null);
       return ok({
         allowance,
         clients,
@@ -300,10 +442,122 @@ async function handle(
         cleanup,
         branding,
         templates,
+        vault,
         isAdmin: ctx.isAdmin,
         missing: missingConfig(),
         orgId: organization_id,
       });
+    }
+    if (path[0] === "vault") {
+      if (method === "GET") {
+        const [vaultRes, auditRes] = await Promise.all([
+          db
+            .from("workspace_vaults")
+            .select("organization_id,kdf_salt,kdf_iterations,wrapped_dek,wrapped_dek_iv,recovery_wrapped_dek,recovery_wrapped_dek_iv,auto_delete_audio,key_version,created_at,updated_at")
+            .eq("organization_id", organization_id)
+            .maybeSingle(),
+          db
+            .from("security_audit_logs")
+            .select("id,actor_user_id,action,resource_type,resource_id,metadata,created_at")
+            .eq("organization_id", organization_id)
+            .order("created_at", { ascending: false })
+            .limit(25),
+        ]);
+        const vault = vaultRes.error && isMissingSchemaError(vaultRes.error)
+          ? null
+          : (checked(vaultRes) as WorkspaceVaultMeta | null);
+        const auditLogs = auditRes.error && isMissingSchemaError(auditRes.error)
+          ? []
+          : (checked(auditRes) as SecurityAuditLog[]);
+        return ok({ vault, auditLogs });
+      }
+      if (method === "POST") {
+        await context(true);
+        const input = vaultInitSchema.parse(await readJsonObject(req));
+        const existing = await adminDb()
+          .from("workspace_vaults")
+          .select("organization_id")
+          .eq("organization_id", organization_id)
+          .maybeSingle();
+        if (existing.error) {
+          if (isMissingSchemaError(existing.error)) {
+            throw new HttpError(503, "Apply the latest Supabase vault migration first.");
+          }
+          throw new Error(existing.error.message);
+        }
+        if (existing.data) {
+          throw new HttpError(409, "Zero-knowledge vault is already initialized for this workspace.");
+        }
+        const saved = checked(
+          await adminDb()
+            .from("workspace_vaults")
+            .insert({
+              organization_id,
+              ...input,
+              key_version: 1,
+            })
+            .select("organization_id,kdf_salt,kdf_iterations,wrapped_dek,wrapped_dek_iv,recovery_wrapped_dek,recovery_wrapped_dek_iv,auto_delete_audio,key_version,created_at,updated_at")
+            .single(),
+        ) as WorkspaceVaultMeta;
+        await logSecurityAudit(organization_id, ctx.userId, "vault_initialized", "vault", organization_id, {
+          auto_delete_audio: saved.auto_delete_audio,
+          kdf_iterations: saved.kdf_iterations,
+        });
+        return ok({ vault: saved }, 201);
+      }
+      if (method === "PATCH") {
+        await context(true);
+        const input = vaultUpdateSchema.parse(await readJsonObject(req));
+        const existing = checked(
+          await adminDb()
+            .from("workspace_vaults")
+            .select("key_version")
+            .eq("organization_id", organization_id)
+            .maybeSingle(),
+        ) as { key_version: number } | null;
+        if (!existing) throw new HttpError(404, "Zero-knowledge vault has not been set up yet.");
+        const rotated = Boolean(
+          input.wrapped_dek &&
+            input.wrapped_dek_iv &&
+            input.kdf_salt &&
+            input.kdf_iterations &&
+            input.recovery_wrapped_dek &&
+            input.recovery_wrapped_dek_iv,
+        );
+        const saved = checked(
+          await adminDb()
+            .from("workspace_vaults")
+            .update({
+              ...(input.auto_delete_audio !== undefined
+                ? { auto_delete_audio: input.auto_delete_audio }
+                : {}),
+              ...(rotated
+                ? {
+                    kdf_salt: input.kdf_salt,
+                    kdf_iterations: input.kdf_iterations,
+                    wrapped_dek: input.wrapped_dek,
+                    wrapped_dek_iv: input.wrapped_dek_iv,
+                    recovery_wrapped_dek: input.recovery_wrapped_dek,
+                    recovery_wrapped_dek_iv: input.recovery_wrapped_dek_iv,
+                    key_version: existing.key_version + 1,
+                  }
+                : {}),
+              updated_at: new Date().toISOString(),
+            })
+            .eq("organization_id", organization_id)
+            .select("organization_id,kdf_salt,kdf_iterations,wrapped_dek,wrapped_dek_iv,recovery_wrapped_dek,recovery_wrapped_dek_iv,auto_delete_audio,key_version,created_at,updated_at")
+            .single(),
+        ) as WorkspaceVaultMeta;
+        await logSecurityAudit(
+          organization_id,
+          ctx.userId,
+          rotated ? "vault_rotated" : "vault_settings_updated",
+          "vault",
+          organization_id,
+          { auto_delete_audio: saved.auto_delete_audio, key_version: saved.key_version },
+        );
+        return ok({ vault: saved });
+      }
     }
     if (path[0] === "branding") {
       if (method === "GET") {
@@ -473,6 +727,7 @@ async function handle(
             consent: z.literal(true),
             language_mode: languageModeSchema.default("en"),
             output_language: outputLanguageSchema.default("en"),
+            visibility: meetingVisibilitySchema.default("workspace"),
           })
           .parse(await readJsonObject(req));
         const ext = validateUpload(b.name, b.size, b.mime, b.duration);
@@ -489,24 +744,34 @@ async function handle(
         }));
         const id = randomUUID(),
           recording_path = `${organization_id}/${id}/recording.${ext}`;
-        const row = checked(
-          await adminDb()
+        const insertPayload = {
+          id,
+          organization_id,
+          project_id: b.project_id,
+          title: b.title,
+          recording_path,
+          mime_type: b.mime,
+          bytes: b.size,
+          duration_seconds: b.duration,
+          ...(b.language_mode !== "en" ? { language_mode: b.language_mode } : {}),
+          ...(b.output_language !== "en" ? { output_language: b.output_language } : {}),
+          ...(b.visibility !== "workspace" ? { visibility: b.visibility } : {}),
+          created_by_user_id: ctx.userId,
+        };
+        let insertRes = await adminDb()
+          .from("meetings")
+          .insert(insertPayload)
+          .select()
+          .single();
+        if (insertRes.error && isMissingSchemaError(insertRes.error)) {
+          const { visibility: _v, created_by_user_id: _u, ...fallbackPayload } = insertPayload as Record<string, unknown>;
+          insertRes = await adminDb()
             .from("meetings")
-            .insert({
-              id,
-              organization_id,
-              project_id: b.project_id,
-              title: b.title,
-              recording_path,
-              mime_type: b.mime,
-              bytes: b.size,
-              duration_seconds: b.duration,
-              ...(b.language_mode !== "en" ? { language_mode: b.language_mode } : {}),
-              ...(b.output_language !== "en" ? { output_language: b.output_language } : {}),
-            })
+            .insert(fallbackPayload)
             .select()
-            .single(),
-        );
+            .single();
+        }
+        const row = checked(insertRes);
         return ok(row, 201);
       }
       const deleteMeetingRequest = method === "DELETE" && path.length === 2;
@@ -517,7 +782,7 @@ async function handle(
       const retryCleanup = method === "POST" && path.length === 3 && path[2] === "cleanup";
       const m = await scopedMeeting(ctx, id, retryCleanup);
       if (method === "GET" && path.length === 2) {
-        const [segments, versions, linksQuery, intakes, projectRes] = await Promise.all([
+        const [segments, versions, linksQuery, intakes, intakeLinksQuery, projectRes] = await Promise.all([
           db
             .from("transcript_segments")
             .select("*")
@@ -531,10 +796,14 @@ async function handle(
           db
             .from("review_links")
             .select(
-              "id,version_id,expires_at,revoked_at,review_responses(name,decision,comments,section_comments,created_at)",
+              "id,version_id,expires_at,revoked_at,encryption_version,wrapped_link_key,wrapped_link_key_iv,review_responses(name,decision,comments,section_comments,encryption_version,encrypted_payload,iv,created_at)",
             )
             .order("created_at", { ascending: false }),
           db.from("intake_responses").select("*").eq("project_id", m.project_id).order("created_at", { ascending: false }),
+          db
+            .from("intake_links")
+            .select("id,encryption_version,wrapped_link_key,wrapped_link_key_iv")
+            .eq("project_id", m.project_id),
           db.from("projects").select("template_id").eq("id", m.project_id).maybeSingle(),
         ]);
         const links = linksQuery.error && isMissingSchemaError(linksQuery.error)
@@ -547,6 +816,10 @@ async function handle(
                 .order("created_at", { ascending: false }),
             )
           : checked(linksQuery);
+        const intakeLinks =
+          intakeLinksQuery.error && isMissingSchemaError(intakeLinksQuery.error)
+            ? []
+            : checked(intakeLinksQuery);
         const projectTemplateId =
           projectRes.error && isMissingSchemaError(projectRes.error)
             ? null
@@ -572,6 +845,7 @@ async function handle(
           recordingUrl,
           isAdmin: ctx.isAdmin,
           intakes: checked(intakes),
+          intakeLinks,
           projectTemplateId,
         });
       }
@@ -580,6 +854,12 @@ async function handle(
         (path[2] === "process" || path[2] === "generate")
       ) {
         const kind = path[2] === "generate" ? "generate" : "transcribe";
+        if (kind === "generate" && (m.encryption_version === 1 || (await hasWorkspaceVault(db, organization_id)))) {
+          throw new HttpError(
+            409,
+            "This meeting is end-to-end encrypted. Generate drafts from an unlocked browser session.",
+          );
+        }
         const generationInput = kind === "generate"
           ? z.object({
               intakeId: idSchema.nullable().optional(),
@@ -681,6 +961,12 @@ async function handle(
         return ok({ runId: run.id, status: "processing" }, 202);
       }
       if (method === "PATCH" && path[2] === "transcript") {
+        if (m.encryption_version === 1 || (await hasWorkspaceVault(db, organization_id))) {
+          throw new HttpError(
+            409,
+            "This meeting is end-to-end encrypted. Save transcript edits using the encrypted flow.",
+          );
+        }
         const input = z
           .object({
             revision: z.number().int(),
@@ -706,6 +992,12 @@ async function handle(
         return ok({ saved: true });
       }
       if (method === "POST" && path[2] === "outputs") {
+        if (m.encryption_version === 1 || (await hasWorkspaceVault(db, organization_id))) {
+          throw new HttpError(
+            409,
+            "This meeting is end-to-end encrypted. Save brief versions using the encrypted flow.",
+          );
+        }
         const input = z
           .object({ revision: z.number().int(), content: outputSchema })
           .parse(await readJsonObject(req));
@@ -725,26 +1017,211 @@ async function handle(
         );
         return ok({ id: versionId }, 201);
       }
+      if (method === "PATCH" && path[2] === "visibility") {
+        const input = z
+          .object({ visibility: meetingVisibilitySchema })
+          .parse(await readJsonObject(req));
+        const creator = (m as { created_by_user_id?: string | null }).created_by_user_id;
+        if (!ctx.isAdmin && creator && creator !== ctx.userId) {
+          throw new HttpError(403, "Only the meeting uploader or an agency admin can change meeting privacy.");
+        }
+        const updated = checked(
+          await adminDb()
+            .from("meetings")
+            .update({
+              visibility: input.visibility,
+              ...(!creator && input.visibility === "private"
+                ? { created_by_user_id: ctx.userId }
+                : {}),
+            })
+            .eq("id", id)
+            .eq("organization_id", organization_id)
+            .select("id,visibility")
+            .single(),
+        );
+        await logSecurityAudit(organization_id, ctx.userId, "meeting_visibility_updated", "meeting", id, {
+          visibility: input.visibility,
+        });
+        return ok(updated);
+      }
+      if (method === "POST" && path[2] === "encrypted-transcript") {
+        const input = encryptedTranscriptRequestSchema.parse(await readJsonObject(req));
+        const revision = checked(
+          await adminDb().rpc("save_encrypted_transcript", {
+            p_org: organization_id,
+            p_meeting: id,
+            p_revision: input.revision,
+            p_segments: input.segments,
+          }),
+        );
+        await logSecurityAudit(organization_id, ctx.userId, "encrypted_transcript_saved", "meeting", id, {
+          segments: input.segments.length,
+        });
+        return ok({ revision, encrypted: true });
+      }
+      if (method === "POST" && path[2] === "generate-ephemeral") {
+        const input = ephemeralGenerateRequestSchema.parse(await readJsonObject(req));
+        env(generationApiKeyName());
+        let resolvedTemplateId: string | null = input.templateId ?? null;
+        if (input.templateId === undefined) {
+          const projectRes = await db
+            .from("projects")
+            .select("template_id")
+            .eq("id", m.project_id)
+            .maybeSingle();
+          if (!projectRes.error) {
+            resolvedTemplateId =
+              (projectRes.data as { template_id?: string | null } | null)?.template_id ?? null;
+          } else if (!isMissingSchemaError(projectRes.error)) {
+            throw new Error(projectRes.error.message);
+          }
+        }
+        const intakes: IntakeResponse[] = [];
+        if (input.intakeId) {
+          const intakeRow = checked(
+            await db
+              .from("intake_responses")
+              .select("*")
+              .eq("id", input.intakeId)
+              .eq("organization_id", organization_id)
+              .eq("project_id", m.project_id)
+              .single(),
+          ) as IntakeResponse;
+          if (intakeRow.encryption_version === 1) {
+            if (!input.decryptedIntake || input.decryptedIntake.id !== intakeRow.id) {
+              throw new HttpError(
+                400,
+                "Unlock your Zero-Knowledge Vault to include an encrypted intake submission in draft generation.",
+              );
+            }
+            intakes.push({
+              ...intakeRow,
+              answers: input.decryptedIntake.answers as IntakeResponse["answers"],
+              custom_answers: input.decryptedIntake.custom_answers || {},
+            });
+          } else {
+            intakes.push(intakeRow);
+          }
+        }
+        const template = resolvedTemplateId
+          ? (checked(
+              await db
+                .from("workspace_templates")
+                .select("name,brief_sections")
+                .eq("id", resolvedTemplateId)
+                .eq("organization_id", organization_id)
+                .maybeSingle(),
+            ) as { name: string; brief_sections: WorkspaceTemplate["brief_sections"] } | null)
+          : null;
+        const targetLanguage =
+          m.output_language === "source" && m.detected_language && m.detected_language !== "en"
+            ? languageLabel(m.detected_language)
+            : "English";
+        const { output } = await ephemeralGenerateOutputs({
+          title: m.title,
+          segments: input.segments,
+          intakes,
+          customSections: template?.brief_sections || [],
+          targetLanguage,
+        });
+        captureServerEvent({
+          distinctId: ctx.userId,
+          event: "meeting_processing_started",
+          organizationId: organization_id,
+          properties: {
+            kind: "generate_ephemeral",
+            meeting_id: id,
+            has_intake: Boolean(input.intakeId),
+            has_template: Boolean(resolvedTemplateId),
+          },
+        });
+        return ok({ output });
+      }
+      if (method === "POST" && path[2] === "encrypted-version") {
+        const input = encryptedVersionRequestSchema.parse(await readJsonObject(req));
+        const saved = checked(
+          await adminDb().rpc("save_encrypted_version", {
+            p_org: organization_id,
+            p_meeting: id,
+            p_revision: input.transcript_revision,
+            p_created_by: input.created_by === "ai" ? "ai" : ctx.userId,
+            p_payload: input.encrypted_payload,
+            p_iv: input.iv,
+          }),
+        ) as { id: string };
+        await logSecurityAudit(organization_id, ctx.userId, "encrypted_version_saved", "output_version", saved.id, {
+          meeting_id: id,
+        });
+        return ok({ id: saved.id, encrypted: true }, 201);
+      }
       if (method === "POST" && path[2] === "share") {
         await context(true);
-        const input = z.object({ versionId: idSchema }).parse(await readJsonObject(req));
-        const version = checked(
-          await db
+        const input = z
+          .object({
+            versionId: idSchema,
+            encryptedBriefPayload: z.string().min(16).max(2_000_000).optional(),
+            encryptedBriefIv: z.string().min(8).max(128).optional(),
+            wrappedLinkKey: z.string().min(16).max(4096).optional(),
+            wrappedLinkKeyIv: z.string().min(8).max(128).optional(),
+          })
+          .parse(await readJsonObject(req));
+        let versionQuery = await db
+          .from("output_versions")
+          .select("id,encryption_version")
+          .eq("id", input.versionId)
+          .eq("meeting_id", id)
+          .single();
+        if (versionQuery.error && isMissingSchemaError(versionQuery.error)) {
+          versionQuery = (await db
             .from("output_versions")
             .select("id")
             .eq("id", input.versionId)
             .eq("meeting_id", id)
-            .single(),
-        );
+            .single()) as typeof versionQuery;
+        }
+        const version = checked(versionQuery) as { id: string; encryption_version?: number };
         const token = randomBytes(32).toString("hex");
-        checked(
-          await adminDb().rpc("create_review_link", {
-            p_org: organization_id,
-            p_meeting: id,
-            p_version: version.id,
-            p_hash: hash(token),
-          }),
-        );
+        const isEncrypted = Boolean(input.encryptedBriefPayload && input.encryptedBriefIv);
+        const vaultEnabled = await hasWorkspaceVault(db, organization_id);
+        if ((version.encryption_version === 1 || vaultEnabled) && !isEncrypted) {
+          throw new HttpError(
+            400,
+            "Encrypted workspaces and brief versions must be shared with a client-encrypted review payload.",
+          );
+        }
+        if (isEncrypted && (!input.wrappedLinkKey || !input.wrappedLinkKeyIv)) {
+          throw new HttpError(
+            400,
+            "Encrypted review links must include a workspace-wrapped link key.",
+          );
+        }
+        if (isEncrypted) {
+          checked(
+            await adminDb().rpc("create_encrypted_review_link", {
+              p_org: organization_id,
+              p_meeting: id,
+              p_version: version.id,
+              p_hash: hash(token),
+              p_payload: input.encryptedBriefPayload,
+              p_iv: input.encryptedBriefIv,
+              p_wrapped_key: input.wrappedLinkKey,
+              p_wrapped_key_iv: input.wrappedLinkKeyIv,
+            }),
+          );
+        } else {
+          checked(
+            await adminDb().rpc("create_review_link", {
+              p_org: organization_id,
+              p_meeting: id,
+              p_version: version.id,
+              p_hash: hash(token),
+            }),
+          );
+        }
+        await logSecurityAudit(organization_id, ctx.userId, "review_link_created", "meeting", id, {
+          version_id: version.id,
+          encrypted: isEncrypted,
+        });
         captureServerEvent({
           distinctId: ctx.userId,
           event: "review_link_created",
@@ -752,11 +1229,13 @@ async function handle(
           properties: {
             meeting_id: id,
             version_id: version.id,
+            encrypted: isEncrypted,
           },
         });
         return ok(
           {
             url: `${process.env.APP_URL || req.nextUrl.origin}/review#token=${token}`,
+            encrypted: isEncrypted,
           },
           201,
         );
@@ -778,6 +1257,9 @@ async function handle(
               versions.map((v) => v.id),
             ),
         );
+        await logSecurityAudit(organization_id, ctx.userId, "review_link_revoked", "review_link", input.linkId, {
+          meeting_id: id,
+        });
         return ok({ revoked: true });
       }
       if (deleteMeetingRequest || deleteRecordingRequest || retryCleanup) {
@@ -799,11 +1281,25 @@ async function handle(
             p_meeting: id,
             p_full: deleteMeetingRequest,
           }));
+          await logSecurityAudit(
+            organization_id,
+            ctx.userId,
+            deleteMeetingRequest ? "meeting_deleted" : "recording_purged",
+            "meeting",
+            id,
+            { trigger: "manual" },
+          );
         }
         await start(deleteMeeting, [id]);
         return ok({ cleanup: "pending" }, 202);
       }
       if (method === "GET" && path[2] === "export") {
+        if (m.encryption_version === 1) {
+          throw new HttpError(
+            409,
+            "This meeting is end-to-end encrypted. Export it directly from the unlocked meeting workspace in your browser.",
+          );
+        }
         const format = req.nextUrl.searchParams.get("format");
         let text = "";
         let mime = "text/plain";
@@ -816,6 +1312,12 @@ async function handle(
               .eq("meeting_id", id)
               .order("start_ms"),
           );
+          if (segments.some((s) => (s as { encryption_version?: number }).encryption_version === 1)) {
+            throw new HttpError(
+              409,
+              "This transcript is end-to-end encrypted. Export it directly from the unlocked meeting workspace in your browser.",
+            );
+          }
           text = segments
             .map(
               (s) =>
@@ -831,6 +1333,12 @@ async function handle(
               .eq("id", idSchema.parse(req.nextUrl.searchParams.get("version")))
               .single(),
           );
+          if (v.encryption_version === 1 || !v.content?.brief) {
+            throw new HttpError(
+              409,
+              "This brief version is end-to-end encrypted. Export it directly from the unlocked meeting workspace in your browser.",
+            );
+          }
           if (format === "pdf") {
             const [projectRes, brandingRes, reviewLinksRes] = await Promise.all([
               db.from("projects").select("name").eq("id", m.project_id).maybeSingle(),

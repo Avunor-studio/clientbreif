@@ -1,11 +1,13 @@
 "use client";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { Upload as TusUpload } from "tus-js-client";
-import { Upload, ArrowLeft, FileAudio, Pause } from "lucide-react";
+import { Upload, ArrowLeft, FileAudio, KeyRound, Pause, ShieldCheck } from "lucide-react";
 import { Button } from "./ui/button";
 import type { Bootstrap } from "./workspace";
+import { useVault } from "./vault-context";
 import { api } from "@/lib/browser-api";
 import { validateUpload, type Meeting } from "@/lib/model";
 import { tusAuthorization } from "@/lib/upload-auth";
@@ -35,7 +37,14 @@ function duration(file: File): Promise<number> {
   });
 }
 export function UploadMeeting({ data }: { data: Bootstrap }) {
+  const router = useRouter();
   const { getToken } = useAuth();
+  const {
+    isConfigured: vaultConfigured,
+    isUnlocked: vaultUnlocked,
+    vault,
+    openUnlockModal,
+  } = useVault();
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState("");
   const [progress, setProgress] = useState(0);
@@ -45,6 +54,7 @@ export function UploadMeeting({ data }: { data: Bootstrap }) {
   const [uploaded, setUploaded] = useState(false);
   const [languageMode, setLanguageMode] = useState<"en" | "auto">("en");
   const [outputLanguage, setOutputLanguage] = useState<"en" | "source">("en");
+  const [visibility, setVisibility] = useState<"workspace" | "private">("workspace");
   const tus = useRef<TusUpload | null>(null);
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -69,6 +79,7 @@ export function UploadMeeting({ data }: { data: Bootstrap }) {
           consent: fields.get("consent") === "on",
           language_mode: languageMode,
           output_language: outputLanguage,
+          visibility,
         });
         setMeeting(m);
       }
@@ -108,7 +119,8 @@ export function UploadMeeting({ data }: { data: Bootstrap }) {
       }
       setStage("Starting transcription");
       await api(`meetings/${m.id}/process`, "POST", {});
-      window.location.assign(`/app/meetings/${m.id}`);
+      // Client-side navigation preserves the in-memory Vault DEK so auto-sealing runs seamlessly.
+      router.push(`/app/meetings/${m.id}`);
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
@@ -223,6 +235,36 @@ export function UploadMeeting({ data }: { data: Bootstrap }) {
             </select>
           </label>
         </div>
+        <label className="label">
+          Meeting privacy
+          <select
+            name="visibility"
+            disabled={busy || !!meeting}
+            value={visibility}
+            onChange={(e) => setVisibility(e.target.value as "workspace" | "private")}
+          >
+            <option value="workspace">Workspace members (standard agency access)</option>
+            <option value="private">Private (only me &amp; workspace admins)</option>
+          </select>
+        </label>
+        {vaultConfigured && (
+          <div className={`notice ${vaultUnlocked ? "success" : ""} row between`} style={{ gap: 10, flexWrap: "wrap" }}>
+            <span className="row" style={{ gap: 8 }}>
+              <ShieldCheck size={16} aria-hidden="true" />
+              <span>
+                <strong>Zero-Knowledge Vault active:</strong> AssemblyAI copy is deleted immediately after transcription
+                {vault?.auto_delete_audio
+                  ? ", raw audio is auto-purged from Storage,"
+                  : " (raw audio retention is enabled in Settings — audio stays in private Storage until deleted),"} and transcripts/briefs are AES-256-GCM encrypted in your browser.
+              </span>
+            </span>
+            {!vaultUnlocked && (
+              <Button type="button" size="sm" variant="outline" onClick={openUnlockModal}>
+                <KeyRound size={14} /> Unlock vault
+              </Button>
+            )}
+          </div>
+        )}
         <p className="notice">
           {languageMode === "auto"
             ? "AssemblyAI automatic language detection will identify the spoken language. Video processing uses spoken audio, not visual content."

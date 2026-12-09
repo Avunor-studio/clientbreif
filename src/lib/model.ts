@@ -82,6 +82,9 @@ export type Segment = {
   start_ms: number;
   end_ms: number;
   text: string;
+  encryption_version?: number;
+  encrypted_payload?: string | null;
+  iv?: string | null;
 };
 export type Meeting = {
   id: string;
@@ -100,6 +103,9 @@ export type Meeting = {
   language_mode?: "en" | "auto";
   detected_language?: string | null;
   output_language?: "en" | "source";
+  encryption_version?: number;
+  visibility?: "workspace" | "private";
+  created_by_user_id?: string | null;
   created_at: string;
 };
 export type Version = {
@@ -108,6 +114,9 @@ export type Version = {
   content: Output;
   created_at: string;
   transcript_revision: number;
+  encryption_version?: number;
+  encrypted_payload?: string | null;
+  iv?: string | null;
 };
 export function validateReferences(output: Output, segments: Segment[], intakes: IntakeResponse[] = []) {
   const ids = new Set(segments.map((s) => s.id));

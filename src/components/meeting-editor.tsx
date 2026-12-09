@@ -9,20 +9,55 @@ import {
   FileCheck2,
   FileDiff,
   Globe,
+  KeyRound,
+  Lock,
   Play,
   RefreshCw,
   Save,
+  ShieldCheck,
   Trash2,
 } from "lucide-react";
 import { Button } from "./ui/button";
 import { Status, type ReviewLink } from "./workspace";
 import { VersionDiffView } from "./version-diff-view";
+import { useVault } from "./vault-context";
 import { api } from "@/lib/browser-api";
 import { time } from "@/lib/utils";
-import type { Meeting, Output, Segment, Version } from "@/lib/model";
+import {
+  briefMarkdown,
+  csvCell,
+  type Meeting,
+  type Output,
+  type Segment,
+  type Version,
+} from "@/lib/model";
+import type { WorkspaceBranding } from "@/lib/branding-model";
+import {
+  decryptJson,
+  encryptJson,
+  generateLinkKey,
+  importLinkKey,
+} from "@/lib/crypto-vault";
+import { renderBriefPdf } from "@/lib/pdf-renderer";
 import { intakeLabels, type IntakeRef, type IntakeResponse } from "@/lib/intake-model";
 import { languageLabel } from "@/lib/language-model";
+import type { SectionComment } from "@/lib/review-model";
 import type { WorkspaceTemplate } from "@/lib/template-model";
+
+function triggerBrowserDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+type IntakeLinkKeyMeta = {
+  id: string;
+  encryption_version?: number;
+  wrapped_link_key?: string | null;
+  wrapped_link_key_iv?: string | null;
+};
 type Detail = {
   meeting: Meeting;
   segments: Segment[];
@@ -31,6 +66,7 @@ type Detail = {
   recordingUrl: string | null;
   isAdmin: boolean;
   intakes: IntakeResponse[];
+  intakeLinks?: IntakeLinkKeyMeta[];
   projectTemplateId?: string | null;
 };
 type Tab = "brief" | "decisions" | "tasks" | "followUp";
@@ -38,11 +74,15 @@ type Evidence = { text: string; segmentIds: string[]; intakeRefs?: IntakeRef[] }
 export function MeetingEditor({
   id,
   templates = [],
+  branding = null,
 }: {
   id: string;
   templates?: WorkspaceTemplate[];
+  branding?: WorkspaceBranding | null;
 }) {
+  const { isConfigured: vaultConfigured, isUnlocked: vaultUnlocked, dek, openUnlockModal } = useVault();
   const [data, setData] = useState<Detail | null>(null);
+  const [vaultLocked, setVaultLocked] = useState(false);
   const [segments, setSegments] = useState<Segment[]>([]);
   const [content, setContent] = useState<Output | null>(null);
   const [versionId, setVersionId] = useState("");
@@ -66,6 +106,7 @@ export function MeetingEditor({
   const media = useRef<HTMLMediaElement>(null);
   const signedSource = useRef<{ url: string; at: number } | null>(null);
   const playbackPosition = useRef(0);
+  const autoSealedRev = useRef<number | null>(null);
   const load = useCallback(
     async (reset = false) => {
       try {
@@ -79,22 +120,160 @@ export function MeetingEditor({
           else
             signedSource.current = { url: result.recordingUrl, at: Date.now() };
         } else signedSource.current = null;
-        setData(result);
+
+        const hasEncryptedRows =
+          result.meeting.encryption_version === 1 ||
+          result.segments.some((s) => s.encryption_version === 1) ||
+          result.versions.some((v) => v.encryption_version === 1) ||
+          result.intakes.some((i) => i.encryption_version === 1);
+
+        if ((hasEncryptedRows || vaultConfigured) && !dek) {
+          setData(result);
+          setVaultLocked(true);
+          setSegments([]);
+          setContent(null);
+          return;
+        }
+        setVaultLocked(false);
+
+        const decryptedSegments: Segment[] = dek
+          ? await Promise.all(
+              result.segments.map(async (s) => {
+                if (s.encryption_version === 1 && s.encrypted_payload && s.iv) {
+                  const plain = await decryptJson<{ speaker: string; text: string }>(dek, {
+                    ciphertext: s.encrypted_payload,
+                    iv: s.iv,
+                  });
+                  return { ...s, speaker: plain.speaker, text: plain.text };
+                }
+                return s;
+              }),
+            )
+          : result.segments;
+
+        const decryptedVersions: Version[] = dek
+          ? await Promise.all(
+              result.versions.map(async (v) => {
+                if (v.encryption_version === 1 && v.encrypted_payload && v.iv) {
+                  const plain = await decryptJson<Output>(dek, {
+                    ciphertext: v.encrypted_payload,
+                    iv: v.iv,
+                  });
+                  return { ...v, content: plain };
+                }
+                return v;
+              }),
+            )
+          : result.versions;
+
+        const decryptedLinks: ReviewLink[] = dek
+          ? await Promise.all(
+              result.links.map(async (link) => {
+                if (
+                  !link.wrapped_link_key ||
+                  !link.wrapped_link_key_iv ||
+                  !link.review_responses.some((r) => r.encryption_version === 1)
+                ) {
+                  return link;
+                }
+                try {
+                  const unwrapped = await decryptJson<{ k: string }>(dek, {
+                    ciphertext: link.wrapped_link_key,
+                    iv: link.wrapped_link_key_iv,
+                  });
+                  const linkKey = await importLinkKey(unwrapped.k);
+                  const decryptedResponses = await Promise.all(
+                    link.review_responses.map(async (r) => {
+                      if (r.encryption_version === 1 && r.encrypted_payload && r.iv) {
+                        const plain = await decryptJson<{
+                          comments: string;
+                          section_comments: SectionComment[];
+                        }>(linkKey, {
+                          ciphertext: r.encrypted_payload,
+                          iv: r.iv,
+                        });
+                        return {
+                          ...r,
+                          comments: plain.comments || "",
+                          section_comments: plain.section_comments || [],
+                        };
+                      }
+                      return r;
+                    }),
+                  );
+                  return { ...link, review_responses: decryptedResponses };
+                } catch {
+                  return link;
+                }
+              }),
+            )
+          : result.links;
+
+        const intakeLinkMap = new Map(
+          (result.intakeLinks || []).map((l) => [l.id, l]),
+        );
+        const decryptedIntakes: IntakeResponse[] = dek
+          ? await Promise.all(
+              result.intakes.map(async (intake) => {
+                if (
+                  intake.encryption_version === 1 &&
+                  intake.encrypted_payload &&
+                  intake.iv
+                ) {
+                  const linkMeta = intakeLinkMap.get(intake.link_id);
+                  if (!linkMeta?.wrapped_link_key || !linkMeta.wrapped_link_key_iv) {
+                    return intake;
+                  }
+                  try {
+                    const unwrapped = await decryptJson<{ k: string }>(dek, {
+                      ciphertext: linkMeta.wrapped_link_key,
+                      iv: linkMeta.wrapped_link_key_iv,
+                    });
+                    const linkKey = await importLinkKey(unwrapped.k);
+                    const plain = await decryptJson<{
+                      answers: IntakeResponse["answers"];
+                      custom_answers?: Record<string, string>;
+                    }>(linkKey, {
+                      ciphertext: intake.encrypted_payload,
+                      iv: intake.iv,
+                    });
+                    return {
+                      ...intake,
+                      answers: plain.answers,
+                      custom_answers: plain.custom_answers || {},
+                    };
+                  } catch {
+                    return intake;
+                  }
+                }
+                return intake;
+              }),
+            )
+          : result.intakes;
+
+        const hydrated: Detail = {
+          ...result,
+          segments: decryptedSegments,
+          versions: decryptedVersions,
+          links: decryptedLinks,
+          intakes: decryptedIntakes,
+        };
+        setData(hydrated);
         setTemplateId((current) =>
-          current === null ? result.projectTemplateId || "" : current,
+          current === null ? hydrated.projectTemplateId || "" : current,
         );
         if (reset) {
-          setSegments(result.segments);
-          setRevision(result.meeting.transcript_revision);
+          setSegments(hydrated.segments);
+          setRevision(hydrated.meeting.transcript_revision);
         } else {
-          setSegments((s) => (s.length ? s : result.segments));
-          setRevision((r) => r || result.meeting.transcript_revision);
+          setSegments((s) => (s.length ? s : hydrated.segments));
+          setRevision((r) => r || hydrated.meeting.transcript_revision);
         }
         const preferred = new URLSearchParams(window.location.search).get(
           "version",
         );
         const v =
-          result.versions.find((v) => v.id === preferred) || result.versions[0];
+          hydrated.versions.find((v) => v.id === preferred) || hydrated.versions[0];
         if (reset) {
           setContent(v?.content ?? null);
           setVersionId(v?.id ?? "");
@@ -106,11 +285,45 @@ export function MeetingEditor({
         setError((e as Error).message);
       }
     },
-    [id],
+    [id, dek, vaultConfigured],
   );
   useEffect(() => {
-    void load();
+    void load(true);
   }, [load]);
+  // Automatically seal newly transcribed plaintext segments when Zero-Knowledge Vault is active & unlocked.
+  useEffect(() => {
+    if (!vaultConfigured || !dek || !data || transcriptDirty || dirty) return;
+    if (["uploading", "transcribing", "generating"].includes(data.meeting.status)) return;
+    const hasPlaintextSegments =
+      data.segments.length > 0 && data.segments.some((s) => s.encryption_version !== 1);
+    if (!hasPlaintextSegments) return;
+    if (autoSealedRev.current === data.meeting.transcript_revision) return;
+    autoSealedRev.current = data.meeting.transcript_revision;
+    void (async () => {
+      try {
+        const encryptedSegments = await Promise.all(
+          data.segments.map(async (s) => {
+            const enc = await encryptJson(dek, { speaker: s.speaker, text: s.text });
+            return {
+              id: s.id,
+              start_ms: s.start_ms,
+              end_ms: s.end_ms,
+              encrypted_payload: enc.ciphertext,
+              iv: enc.iv,
+            };
+          }),
+        );
+        await api(`meetings/${id}/encrypted-transcript`, "POST", {
+          revision: data.meeting.transcript_revision,
+          segments: encryptedSegments,
+        });
+        await load(true);
+        setNotice("Transcript automatically sealed with your Zero-Knowledge Vault (AES-256-GCM).");
+      } catch {
+        // User can manually save/encrypt if a concurrent revision occurred.
+      }
+    })();
+  }, [vaultConfigured, dek, data, id, transcriptDirty, dirty, load]);
   useEffect(() => {
     const segmentId = new URLSearchParams(window.location.search).get("segment");
     const segment = segments.find((s) => s.id === segmentId);
@@ -245,6 +458,34 @@ export function MeetingEditor({
       </div>
     );
   const m = data.meeting;
+  if (vaultLocked) {
+    return (
+      <div className="stack">
+        <div className="row between meeting-navigation">
+          <Link href="/app/meetings" className="row muted small">
+            <ArrowLeft size={14} /> All meetings
+          </Link>
+        </div>
+        <section className="card vault-locked-card stack">
+          <Lock size={28} aria-hidden="true" />
+          <h1>{m.title}</h1>
+          <p className="muted" style={{ maxWidth: 460 }}>
+            This meeting is end-to-end encrypted with your workspace Zero-Knowledge Vault (AES-256-GCM). Unlock the vault locally in your browser to read or edit the transcript and brief.
+          </p>
+          <div>
+            <Button onClick={openUnlockModal}>
+              <KeyRound size={15} /> Unlock encrypted workspace
+            </Button>
+          </div>
+        </section>
+      </div>
+    );
+  }
+  const isEncryptedMeeting =
+    m.encryption_version === 1 ||
+    segments.some((s) => s.encryption_version === 1) ||
+    data.versions.some((v) => v.encryption_version === 1);
+  const useZeroKnowledge = Boolean(dek && (vaultConfigured || isEncryptedMeeting));
   const Player = m.mime_type.startsWith("audio/") ? "audio" : "video";
   const processing = ["transcribing", "generating"].includes(m.status);
   const selected = data.versions.find((v) => v.id === versionId);
@@ -324,11 +565,40 @@ export function MeetingEditor({
                 {m.output_language === "source" ? " -> Source brief" : " -> English brief"}
               </span>
             )}
+            {isEncryptedMeeting && (
+              <span className="vault-pill unlocked">
+                <ShieldCheck size={11} aria-hidden="true" /> End-to-End Encrypted
+              </span>
+            )}
+            <span className="badge">
+              {m.visibility === "private" ? "Private (only uploader & admins)" : "Workspace"}
+            </span>
           </div>
         </div>
-        <Button variant="outline" onClick={() => void load()}>
-          <RefreshCw size={14} /> Refresh
-        </Button>
+        <div className="row" style={{ gap: 8 }}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() =>
+              void action(async () => {
+                const next = m.visibility === "private" ? "workspace" : "private";
+                await api(`meetings/${id}/visibility`, "PATCH", { visibility: next });
+                await load();
+                setNotice(
+                  next === "private"
+                    ? "Meeting restricted to uploader and workspace admins."
+                    : "Meeting visible to all workspace members.",
+                );
+              })
+            }
+          >
+            <Lock size={13} /> {m.visibility === "private" ? "Make workspace" : "Make private"}
+          </Button>
+          <Button variant="outline" onClick={() => void load()}>
+            <RefreshCw size={14} /> Refresh
+          </Button>
+        </div>
       </div>
       {error && (
         <p className="notice error" role="alert">
@@ -360,19 +630,37 @@ export function MeetingEditor({
           original upload screen, or delete this meeting and upload again.
         </p>
       )}
-      <div className="meeting-grid">
+      <div className="meeting-grid ph-no-capture">
         <section className="card stack">
           <div className="row between">
             <h2 className="meeting-panel-heading"><AudioLines size={17} aria-hidden="true" /> Recording &amp; transcript</h2>
-            {segments.length > 0 && (
-              <a
-                className="btn btn-ghost btn-sm"
-                download
-                href={`/api/meetings/${id}/export?format=transcript`}
-              >
-                <Download size={14} /> TXT
-              </a>
-            )}
+            {segments.length > 0 &&
+              (isEncryptedMeeting ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    const txt = segments
+                      .map((s) => `[${Math.floor(s.start_ms / 1000)}s] ${s.speaker}: ${s.text}`)
+                      .join("\n\n");
+                    triggerBrowserDownload(
+                      new Blob([txt], { type: "text/plain;charset=utf-8" }),
+                      "transcript.txt",
+                    );
+                  }}
+                >
+                  <Download size={14} /> TXT
+                </Button>
+              ) : (
+                <a
+                  className="btn btn-ghost btn-sm"
+                  download
+                  href={`/api/meetings/${id}/export?format=transcript`}
+                >
+                  <Download size={14} /> TXT
+                </a>
+              ))}
           </div>
           {data.recordingUrl ? (
             <Player
@@ -498,18 +786,46 @@ export function MeetingEditor({
                   disabled={busy || processing || !transcriptDirty}
                   onClick={() =>
                     void action(async () => {
-                      await api(`meetings/${id}/transcript`, "PATCH", {
-                        revision,
-                        segments: segments.map(({ id, speaker, text }) => ({
-                          id,
-                          speaker,
-                          text,
-                        })),
-                      });
+                      if ((vaultConfigured || isEncryptedMeeting) && (!vaultUnlocked || !dek)) {
+                        openUnlockModal();
+                        throw new Error("Unlock your Zero-Knowledge Vault to save encrypted transcript edits.");
+                      }
+                      if (useZeroKnowledge && dek) {
+                        const encryptedSegments = await Promise.all(
+                          segments.map(async (s) => {
+                            const enc = await encryptJson(dek, {
+                              speaker: s.speaker,
+                              text: s.text,
+                            });
+                            return {
+                              id: s.id,
+                              start_ms: s.start_ms,
+                              end_ms: s.end_ms,
+                              encrypted_payload: enc.ciphertext,
+                              iv: enc.iv,
+                            };
+                          }),
+                        );
+                        await api(`meetings/${id}/encrypted-transcript`, "POST", {
+                          revision,
+                          segments: encryptedSegments,
+                        });
+                      } else {
+                        await api(`meetings/${id}/transcript`, "PATCH", {
+                          revision,
+                          segments: segments.map(({ id, speaker, text }) => ({
+                            id,
+                            speaker,
+                            text,
+                          })),
+                        });
+                      }
                       setTranscriptDirty(false);
                       await load(true);
                       setNotice(
-                        "Transcript saved. Generate a new draft to use the corrections.",
+                        useZeroKnowledge
+                          ? "Encrypted transcript saved. Generate a new draft to use the corrections."
+                          : "Transcript saved. Generate a new draft to use the corrections.",
                       );
                     })
                   }
@@ -555,11 +871,54 @@ export function MeetingEditor({
               }
               onClick={() =>
                 void action(async () => {
-                  await api(`meetings/${id}/generate`, "POST", {
-                    intakeId: intakeId || null,
-                    templateId: templateId || null,
-                  });
-                  await load();
+                  if (vaultConfigured && !vaultUnlocked) {
+                    openUnlockModal();
+                    throw new Error("Unlock your Zero-Knowledge Vault to generate encrypted drafts.");
+                  }
+                  if (useZeroKnowledge && dek) {
+                    const selectedIntake = intakeId
+                      ? data.intakes.find((i) => i.id === intakeId)
+                      : null;
+                    const res = await api<{ output: Output }>(
+                      `meetings/${id}/generate-ephemeral`,
+                      "POST",
+                      {
+                        segments: segments.map(({ id: sid, speaker, start_ms, end_ms, text }) => ({
+                          id: sid,
+                          speaker,
+                          start_ms,
+                          end_ms,
+                          text,
+                        })),
+                        intakeId: intakeId || null,
+                        ...(selectedIntake?.encryption_version === 1
+                          ? {
+                              decryptedIntake: {
+                                id: selectedIntake.id,
+                                answers: selectedIntake.answers,
+                                custom_answers: selectedIntake.custom_answers || {},
+                              },
+                            }
+                          : {}),
+                        templateId: templateId || null,
+                      },
+                    );
+                    const enc = await encryptJson(dek, res.output);
+                    await api(`meetings/${id}/encrypted-version`, "POST", {
+                      transcript_revision: m.transcript_revision,
+                      encrypted_payload: enc.ciphertext,
+                      iv: enc.iv,
+                      created_by: "ai",
+                    });
+                    await load(true);
+                    setNotice("New encrypted draft generated and sealed in your browser.");
+                  } else {
+                    await api(`meetings/${id}/generate`, "POST", {
+                      intakeId: intakeId || null,
+                      templateId: templateId || null,
+                    });
+                    await load();
+                  }
                 })
               }
             >
@@ -882,14 +1241,30 @@ export function MeetingEditor({
                   }
                   onClick={() =>
                     void action(async () => {
-                      await api(`meetings/${id}/outputs`, "POST", {
-                        revision: m.transcript_revision,
-                        content,
-                      });
+                      if ((vaultConfigured || isEncryptedMeeting) && (!vaultUnlocked || !dek)) {
+                        openUnlockModal();
+                        throw new Error("Unlock your Zero-Knowledge Vault to save encrypted brief versions.");
+                      }
+                      if (useZeroKnowledge && dek) {
+                        const enc = await encryptJson(dek, content);
+                        await api(`meetings/${id}/encrypted-version`, "POST", {
+                          transcript_revision: m.transcript_revision,
+                          encrypted_payload: enc.ciphertext,
+                          iv: enc.iv,
+                          created_by: "user",
+                        });
+                      } else {
+                        await api(`meetings/${id}/outputs`, "POST", {
+                          revision: m.transcript_revision,
+                          content,
+                        });
+                      }
                       setDirty(false);
                       await load(true);
                       setNotice(
-                        "Saved as a new version. Earlier versions and approvals are unchanged.",
+                        useZeroKnowledge
+                          ? "Encrypted version saved (AES-256-GCM). Earlier versions and approvals are unchanged."
+                          : "Saved as a new version. Earlier versions and approvals are unchanged.",
                       );
                     })
                   }
@@ -898,27 +1273,111 @@ export function MeetingEditor({
                 </Button>
               </div>
               <div className="row" style={{ marginTop: 14 }}>
-                <a
-                  download
-                  className="btn btn-outline btn-sm"
-                  href={`/api/meetings/${id}/export?format=pdf&version=${versionId}`}
-                >
-                  <Download size={13} /> Brief PDF
-                </a>
-                <a
-                  download
-                  className="btn btn-outline btn-sm"
-                  href={`/api/meetings/${id}/export?format=brief&version=${versionId}`}
-                >
-                  <Download size={13} /> Brief MD
-                </a>
-                <a
-                  download
-                  className="btn btn-outline btn-sm"
-                  href={`/api/meetings/${id}/export?format=tasks&version=${versionId}`}
-                >
-                  <Download size={13} /> Tasks CSV
-                </a>
+                {isEncryptedMeeting || selected?.encryption_version === 1 ? (
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() =>
+                        void action(async () => {
+                          const responses = selectedLinks.flatMap((l) => l.review_responses || []);
+                          const approvedResp =
+                            responses.find((r) => r.decision === "approved") || responses[0] || null;
+                          const pdfBytes = await renderBriefPdf({
+                            title: m.title,
+                            versionId: selected?.id || versionId,
+                            versionDate: selected?.created_at || m.created_at,
+                            brief: content.brief,
+                            branding,
+                            approval: approvedResp
+                              ? {
+                                  decision: approvedResp.decision,
+                                  name: approvedResp.name || "Client",
+                                  comments: approvedResp.comments || "",
+                                  section_comments: approvedResp.section_comments,
+                                  created_at: approvedResp.created_at,
+                                }
+                              : null,
+                          });
+                          triggerBrowserDownload(
+                            new Blob([new Uint8Array(pdfBytes)], { type: "application/pdf" }),
+                            "brief.pdf",
+                          );
+                        })
+                      }
+                    >
+                      <Download size={13} /> Brief PDF
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        triggerBrowserDownload(
+                          new Blob([briefMarkdown(content.brief)], {
+                            type: "text/markdown;charset=utf-8",
+                          }),
+                          "brief.md",
+                        )
+                      }
+                    >
+                      <Download size={13} /> Brief MD
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        const csv = [
+                          ["Task", "Owner", "Deadline", "Completed", "Source segment IDs", "Intake sources"]
+                            .map(csvCell)
+                            .join(","),
+                          ...content.tasks.map((t) =>
+                            [
+                              t.text,
+                              t.owner,
+                              t.deadline,
+                              t.completed,
+                              t.segmentIds.join(" "),
+                              (t.intakeRefs || []).map((r) => `${r.responseId}:${r.field}`).join(" "),
+                            ]
+                              .map(csvCell)
+                              .join(","),
+                          ),
+                        ].join("\r\n");
+                        triggerBrowserDownload(
+                          new Blob([csv], { type: "text/csv;charset=utf-8" }),
+                          "tasks.csv",
+                        );
+                      }}
+                    >
+                      <Download size={13} /> Tasks CSV
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <a
+                      download
+                      className="btn btn-outline btn-sm"
+                      href={`/api/meetings/${id}/export?format=pdf&version=${versionId}`}
+                    >
+                      <Download size={13} /> Brief PDF
+                    </a>
+                    <a
+                      download
+                      className="btn btn-outline btn-sm"
+                      href={`/api/meetings/${id}/export?format=brief&version=${versionId}`}
+                    >
+                      <Download size={13} /> Brief MD
+                    </a>
+                    <a
+                      download
+                      className="btn btn-outline btn-sm"
+                      href={`/api/meetings/${id}/export?format=tasks&version=${versionId}`}
+                    >
+                      <Download size={13} /> Tasks CSV
+                    </a>
+                  </>
+                )}
                 <Button
                   variant="outline"
                   size="sm"
@@ -953,12 +1412,52 @@ export function MeetingEditor({
                       disabled={busy || dirty || transcriptDirty}
                       onClick={() =>
                         void action(async () => {
-                          const result = await api<{ url: string }>(
-                            `meetings/${id}/share`,
-                            "POST",
-                            { versionId },
-                          );
-                          setShareUrl(result.url);
+                          if (vaultConfigured || isEncryptedMeeting || selected?.encryption_version === 1) {
+                            if (!dek) {
+                              openUnlockModal();
+                              throw new Error("Unlock your Zero-Knowledge Vault to create an encrypted review link.");
+                            }
+                            const { key, keyParam } = await generateLinkKey();
+                            const snapshot = {
+                              title: m.title,
+                              brief: {
+                                overview: content.brief.overview,
+                                scope: content.brief.scope.map(({ text }) => ({ text })),
+                                deliverables: content.brief.deliverables.map(({ text }) => ({ text })),
+                                requirements: content.brief.requirements.map(({ text }) => ({ text })),
+                                customSections: (content.brief.customSections || []).map((section) => ({
+                                  key: section.key,
+                                  label: section.label,
+                                  items: section.items.map(({ text }) => ({ text })),
+                                })),
+                                openQuestions: content.brief.openQuestions,
+                              },
+                            };
+                            const enc = await encryptJson(key, snapshot);
+                            const wrappedLink = await encryptJson(dek, { k: keyParam });
+                            const result = await api<{ url: string }>(
+                              `meetings/${id}/share`,
+                              "POST",
+                              {
+                                versionId,
+                                encryptedBriefPayload: enc.ciphertext,
+                                encryptedBriefIv: enc.iv,
+                                wrappedLinkKey: wrappedLink.ciphertext,
+                                wrappedLinkKeyIv: wrappedLink.iv,
+                              },
+                            );
+                            setShareUrl(`${result.url}&k=${keyParam}`);
+                            setNotice(
+                              "Zero-knowledge review link created. The decryption key lives only in the URL #fragment and is never sent to ClientBrief servers.",
+                            );
+                          } else {
+                            const result = await api<{ url: string }>(
+                              `meetings/${id}/share`,
+                              "POST",
+                              { versionId },
+                            );
+                            setShareUrl(result.url);
+                          }
                           await load();
                         })
                       }

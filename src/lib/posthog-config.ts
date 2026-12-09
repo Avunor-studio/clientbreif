@@ -61,15 +61,29 @@ export function sanitizeAnalyticsUrl(rawUrl: string): string {
     if (parsed.searchParams.has("token")) {
       parsed.searchParams.delete("token");
     }
-    if (isPortalPath(parsed.pathname) || parsed.hash.toLowerCase().includes("token=")) {
+    if (parsed.searchParams.has("k")) {
+      parsed.searchParams.delete("k");
+    }
+    const lowerHash = parsed.hash.toLowerCase();
+    if (
+      isPortalPath(parsed.pathname) ||
+      lowerHash.includes("token=") ||
+      lowerHash.includes("k=")
+    ) {
       parsed.hash = "";
     }
     return parsed.toString();
   } catch {
     const withoutQueryToken = rawUrl
-      .replace(/([?&])token=[^&#]*&?/gi, "$1")
+      .replace(/([?&])(token|k)=[^&#]*&?/gi, "$1")
       .replace(/[?&](?=#|$)/, "");
-    if (isPortalPath(withoutQueryToken.split(/[?#]/)[0] || "") || withoutQueryToken.toLowerCase().includes("token=")) {
+    const lower = withoutQueryToken.toLowerCase();
+    if (
+      isPortalPath(withoutQueryToken.split(/[?#]/)[0] || "") ||
+      lower.includes("token=") ||
+      lower.includes("#k=") ||
+      lower.includes("&k=")
+    ) {
       return withoutQueryToken.replace(/#.*$/, "");
     }
     return withoutQueryToken;

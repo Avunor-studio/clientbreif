@@ -15,6 +15,10 @@ export class HttpError extends Error {
 export const MAX_JSON_BODY_BYTES = 2_000_000;
 
 export async function readJsonObject(req: Request): Promise<Record<string, unknown>> {
+  const contentType = req.headers.get("content-type")?.toLowerCase().trim() || "";
+  if (!contentType.startsWith("application/json")) {
+    throw new HttpError(415, "Content-Type must be application/json.");
+  }
   const reader = req.body?.getReader();
   if (!reader) throw new HttpError(400, "Send a JSON object.");
   const decoder = new TextDecoder();

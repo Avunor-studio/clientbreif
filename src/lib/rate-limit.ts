@@ -30,7 +30,7 @@ async function consume(subject: string, bucket: Bucket) {
 
 export function startsProcessing(method: string, path: string[]) {
   return method === "POST" && (
-    (path[0] === "meetings" && ["process", "generate"].includes(path[2])) ||
+    (path[0] === "meetings" && ["process", "generate", "generate-ephemeral"].includes(path[2])) ||
     (path[0] === "projects" && ["prepare", "scope-check", "ask"].includes(path[2]))
   );
 }
