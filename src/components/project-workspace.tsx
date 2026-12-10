@@ -82,6 +82,7 @@ export function ProjectWorkspace({ id }: { id: string }) {
   const [askQuestion, setAskQuestion] = useState("");
   const [askResult, setAskResult] = useState<MemoryAnswer | null>(null);
   const dirtyReviews = useRef(new Set<string>());
+  const lastLoadedAt = useRef(0);
   const [hasDirtyReviews, setHasDirtyReviews] = useState(false);
   const trackDirty = useCallback((changeId: string, dirty: boolean) => {
     if (dirty) dirtyReviews.current.add(changeId); else dirtyReviews.current.delete(changeId);
@@ -144,6 +145,7 @@ export function ProjectWorkspace({ id }: { id: string }) {
     }));
     setIntakeId((value) => value || next.intakes[0]?.id || "");
     setBaselineId((value) => value || next.baselines[0]?.id || "");
+    lastLoadedAt.current = Date.now();
   }, [id, dek]);
   useEffect(() => { void load().catch((e) => setError(e.message)); }, [load]);
   const active = data?.runs.some((r) => r.status === "active");
@@ -153,8 +155,13 @@ export function ProjectWorkspace({ id }: { id: string }) {
     return () => clearInterval(timer);
   }, [active, load]);
   useEffect(() => {
-    const refresh = () => void load().catch((e) => setError(e.message));
-    window.addEventListener("focus", refresh); return () => window.removeEventListener("focus", refresh);
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - lastLoadedAt.current < 20_000) return;
+      void load().catch((e) => setError(e.message));
+    };
+    document.addEventListener("visibilitychange", refresh);
+    return () => document.removeEventListener("visibilitychange", refresh);
   }, [load]);
   async function action(fn: () => Promise<void>) {
     setBusy(true); setError(""); setNotice("");
@@ -177,7 +184,7 @@ export function ProjectWorkspace({ id }: { id: string }) {
     setRunId(result.runId); await load();
   }
   return <div className="stack project-workspace">
-    <Link className="row muted small" href="/app/projects"><ArrowLeft size={14} /> Clients & projects</Link>
+    <Link className="row muted small" href="/app/projects" prefetch={false}><ArrowLeft size={14} /> Clients & projects</Link>
     <div className="page-title"><span className="eyebrow">PROJECT WORKSPACE</span><h1>{data.project.name}</h1><p className="muted">{data.project.description || "From the first enquiry to the next scope decision."}</p></div>
     <div className="project-feature-nav">
       <Button variant="ghost" aria-pressed={tab === "intake"} onClick={() => setTab("intake")}><ClipboardList size={17} /> Client intake</Button>
@@ -221,7 +228,7 @@ export function ProjectWorkspace({ id }: { id: string }) {
     </div>
     <div hidden={tab !== "scope"} className="stack">
       <section className="card stack"><span className="eyebrow">01 / COMPARE WITH WHAT WAS APPROVED</span><h2>Spot a change before it becomes extra work.</h2><p className="muted">Compare a later meeting with an exact approved brief. Suggestions need your review. Fees and schedule impacts are left for your team to assess.</p>
-        {!data.baselines.length ? <p className="notice">Share a saved brief and receive client approval first. That approved version becomes the comparison baseline.</p> : <><div className="grid2"><label className="label">Approved brief<select value={baselineId} onChange={(e) => { setBaselineId(e.target.value); setMeetingId(""); }}>{data.baselines.map((v) => <option value={v.id} key={v.id}>{data.meetings.find((m) => m.id === v.meeting_id)?.title} · {new Date(v.created_at).toLocaleString()} · {v.id.slice(0, 8)}</option>)}</select></label><label className="label">Meeting to compare<select value={meetingId} onChange={(e) => setMeetingId(e.target.value)}><option value="">Choose a meeting with a saved transcript</option>{data.meetings.filter((m) => m.transcript_revision > 0 && m.id !== baseline?.meeting_id).map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}</select></label></div><div className="row"><Button disabled={busy || !meetingId || !baselineId} onClick={() => void action(startComparison)}><FileDiff size={15} /> Check for scope changes</Button><span className="small muted">Saved transcript only · repeated checks reuse the same result</span></div>{baseline && <details><summary>View selected approved scope</summary>{baseline.content?.brief ? <><p>{baseline.content.brief.overview}</p>{(["scope", "deliverables", "requirements"] as const).map((field) => <section key={field}><h3>{field}</h3><ul>{baseline.content.brief[field].map((item, i) => <li key={i}>{item.text}</li>)}</ul></section>)}</> : <p className="small muted">This approved baseline is end-to-end encrypted. Open the meeting workspace with your unlocked vault to inspect its decrypted scope.</p>}<Link className="text-link" href={`/app/meetings/${baseline.meeting_id}?version=${baseline.id}`}>Open approved version ↗</Link></details>}</>}
+        {!data.baselines.length ? <p className="notice">Share a saved brief and receive client approval first. That approved version becomes the comparison baseline.</p> : <><div className="grid2"><label className="label">Approved brief<select value={baselineId} onChange={(e) => { setBaselineId(e.target.value); setMeetingId(""); }}>{data.baselines.map((v) => <option value={v.id} key={v.id}>{data.meetings.find((m) => m.id === v.meeting_id)?.title} · {new Date(v.created_at).toLocaleString()} · {v.id.slice(0, 8)}</option>)}</select></label><label className="label">Meeting to compare<select value={meetingId} onChange={(e) => setMeetingId(e.target.value)}><option value="">Choose a meeting with a saved transcript</option>{data.meetings.filter((m) => m.transcript_revision > 0 && m.id !== baseline?.meeting_id).map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}</select></label></div><div className="row"><Button disabled={busy || !meetingId || !baselineId} onClick={() => void action(startComparison)}><FileDiff size={15} /> Check for scope changes</Button><span className="small muted">Saved transcript only · repeated checks reuse the same result</span></div>{baseline && <details><summary>View selected approved scope</summary>{baseline.content?.brief ? <><p>{baseline.content.brief.overview}</p>{(["scope", "deliverables", "requirements"] as const).map((field) => <section key={field}><h3>{field}</h3><ul>{baseline.content.brief[field].map((item, i) => <li key={i}>{item.text}</li>)}</ul></section>)}</> : <p className="small muted">This approved baseline is end-to-end encrypted. Open the meeting workspace with your unlocked vault to inspect its decrypted scope.</p>}<Link className="text-link" href={`/app/meetings/${baseline.meeting_id}?version=${baseline.id}`} prefetch={false}>Open approved version ↗</Link></details>}</>}
       </section>
       {scopeRuns.length > 0 && <section className="stack"><div className="card stack"><label className="label">Comparison history<select value={currentRun?.id || ""} onChange={(e) => { if (canChangeComparison()) setRunId(e.target.value); }}>{scopeRuns.map((r) => <option key={r.id} value={r.id}>{data.meetings.find((m) => m.id === r.meeting_id)?.title || "Meeting"} · {new Date(r.created_at).toLocaleString()} · {r.status}</option>)}</select></label>{currentRun?.status === "active" && <p role="status">Comparing the saved transcript with the approved brief… You can leave this page while it runs.</p>}{currentRun?.error && <p className="notice error" role="alert">{currentRun.error}</p>}{["failed", "cancelled"].includes(currentRun?.status || "") && <Button variant="outline" disabled={busy} onClick={() => void action(async () => { const result = await api<{ runId: string }>(`projects/${id}/scope-check`, "POST", { baselineId: currentRun?.baseline_version_id, meetingId: currentRun?.meeting_id }); setRunId(result.runId); await load(); })}>Retry comparison using current transcript</Button>}{stale && <p className="notice">The transcript has changed since this comparison. Evidence below is a saved snapshot. Run a new comparison before acting on these suggestions.</p>}{currentRun?.status === "completed" && !changes.length && <p className="notice">No scope changes were identified. Review the meeting if you expected a change; AI can miss details.</p>}{confirmed.length > 0 && currentRun && <div className="row between"><p className="small muted">{confirmed.length} confirmed by your agency · draft uses saved reviews · client approval still required</p><div className="row"><a className="btn btn-outline" download href={`/api/projects/${id}/change-order-pdf?runId=${currentRun.id}`}><Download size={14} /> Change Order PDF</a><Button variant="outline" disabled={stale || busy} onClick={() => void action(async () => { await navigator.clipboard.writeText(changeRequestMarkdown(data.project.name, changes)); setNotice("Change-request draft copied. Review and send it manually."); })}><Copy size={14} /> Copy change-request draft</Button></div></div>}</div>
         {changes.map((change) => <ScopeReview key={`${change.id}:${change.revision}`} change={change} projectId={id} stale={Boolean(stale)} onSaved={load} onDirty={trackDirty} />)}
@@ -271,6 +278,7 @@ export function ProjectWorkspace({ id }: { id: string }) {
                       {hit.meetingId ? (
                         <Link
                           className="small text-link"
+                          prefetch={false}
                           href={
                             hit.segmentId
                               ? `/app/meetings/${hit.meetingId}?segment=${hit.segmentId}`
@@ -348,6 +356,7 @@ export function ProjectWorkspace({ id }: { id: string }) {
                         {c.meetingId && (
                           <Link
                             className="small text-link"
+                            prefetch={false}
                             href={
                               c.segmentId
                                 ? `/app/meetings/${c.meetingId}?segment=${c.segmentId}`
@@ -393,7 +402,7 @@ function ScopeReview({ change, projectId, stale, onSaved, onDirty }: { change: S
     catch (error) { setError((error as Error).message); } finally { setBusy(false); }
   }
   return <article className="card stack scope-change"><div className="row between"><span className="eyebrow">{change.suggestion.category}</span><span className={`badge ${change.status}`}>{change.status.replaceAll("_", " ")}</span></div><h2>{change.suggestion.title}</h2><p>{change.suggestion.description}</p><p className="muted small">{change.suggestion.reason}</p>
-    <div className="scope-evidence-grid"><section><h3>Approved brief</h3>{change.baseline_items.length ? change.baseline_items.map((item) => <blockquote key={item.id}>{item.text}</blockquote>) : <p className="muted small">No matching item identified in the approved scope. Check the baseline before confirming.</p>}<p className="small muted">Version {change.baseline_version_id.slice(0, 8)}</p></section><section><h3>Meeting evidence</h3>{change.source_segments.map((s) => <blockquote key={s.id}><Link className="timestamp" href={`/app/meetings/${change.meeting_id}?segment=${s.id}`}>{time(s.start_ms)} · {s.speaker} ↗</Link><p>{s.text}</p></blockquote>)}</section></div>
+    <div className="scope-evidence-grid"><section><h3>Approved brief</h3>{change.baseline_items.length ? change.baseline_items.map((item) => <blockquote key={item.id}>{item.text}</blockquote>) : <p className="muted small">No matching item identified in the approved scope. Check the baseline before confirming.</p>}<p className="small muted">Version {change.baseline_version_id.slice(0, 8)}</p></section><section><h3>Meeting evidence</h3>{change.source_segments.map((s) => <blockquote key={s.id}><Link className="timestamp" href={`/app/meetings/${change.meeting_id}?segment=${s.id}`} prefetch={false}>{time(s.start_ms)} · {s.speaker} ↗</Link><p>{s.text}</p></blockquote>)}</section></div>
     <form className="stack" onSubmit={save}><label className="label">Agency review<select value={status} onChange={(e) => setStatus(e.target.value as ScopeChange["status"])}><option value="pending">Pending review</option><option value="confirmed">Confirm as a scope change</option><option value="needs_clarification">Needs clarification</option><option value="dismissed">Dismiss suggestion</option></select></label><div className="grid2"><label className="label">Budget impact <span className="small muted">Optional agency estimate</span><input className="input" value={budget} onChange={(e) => setBudget(e.target.value)} maxLength={1000} placeholder="Not assessed" /></label><label className="label">Timeline impact <span className="small muted">Optional agency estimate</span><input className="input" value={timeline} onChange={(e) => setTimeline(e.target.value)} maxLength={1000} placeholder="Not assessed" /></label></div><label className="label">Review notes<textarea className="textarea" value={note} onChange={(e) => setNote(e.target.value)} maxLength={5000} /></label>{error && <p className="notice error" role="alert">{error}</p>}<div className="row between"><span className="small muted">{dirty ? "Unsaved review changes" : "Review saved"} · Does not change the approved brief</span><Button disabled={busy || !dirty || stale}>{busy ? "Saving…" : "Save review"}</Button></div></form>
   </article>;
 }

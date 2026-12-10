@@ -91,7 +91,7 @@ export default function ForAgencies() {
           verified starting point from the first call through final sign-off.
         </p>
         <div className="row" style={{ gap: 16 }}>
-          <Link href="/app" className="btn btn-primary">
+          <Link href="/app" prefetch={false} className="btn btn-primary">
             Create your agency workspace <ArrowUpRight size={17} aria-hidden="true" />
           </Link>
           <Link href="/pricing" className="btn btn-outline">

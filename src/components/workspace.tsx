@@ -9,7 +9,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { OrganizationProfile, useAuth } from "@clerk/nextjs";
+import { useAuth } from "@clerk/nextjs";
 import {
   AudioLines,
   ArrowUpRight,
@@ -33,17 +33,38 @@ import { Button } from "./ui/button";
 import { api } from "@/lib/browser-api";
 import type { BillingPublicConfig } from "@/lib/revenuecat-config";
 import type { Meeting } from "@/lib/model";
-import { UploadMeeting } from "./upload-meeting";
-import { MeetingEditor } from "./meeting-editor";
-import { ProjectWorkspace } from "./project-workspace";
-import { PortalBrandingCard, WorkspaceTemplatesCard } from "./settings-customizations";
-import { SecurityVaultCard } from "./security-vault-card";
 import { VaultProvider, useVault } from "./vault-context";
 import { WorkspaceResource, workspaceScopeKey } from "@/lib/workspace-resource";
 import type { WorkspaceBranding } from "@/lib/branding-model";
 import type { WorkspaceTemplate } from "@/lib/template-model";
 import type { SectionComment } from "@/lib/review-model";
 import type { WorkspaceVaultMeta } from "@/lib/vault-model";
+
+const UploadMeeting = dynamic(
+  () => import("./upload-meeting").then((m) => m.UploadMeeting),
+  { loading: () => <p role="status" className="muted">Loading upload form…</p> },
+);
+const MeetingEditor = dynamic(
+  () => import("./meeting-editor").then((m) => m.MeetingEditor),
+  { loading: () => <p role="status" className="muted">Loading meeting workspace…</p> },
+);
+const ProjectWorkspace = dynamic(
+  () => import("./project-workspace").then((m) => m.ProjectWorkspace),
+  { loading: () => <p role="status" className="muted">Loading project workspace…</p> },
+);
+const PortalBrandingCard = dynamic(
+  () => import("./settings-customizations").then((m) => m.PortalBrandingCard),
+);
+const WorkspaceTemplatesCard = dynamic(
+  () => import("./settings-customizations").then((m) => m.WorkspaceTemplatesCard),
+);
+const SecurityVaultCard = dynamic(
+  () => import("./security-vault-card").then((m) => m.SecurityVaultCard),
+);
+const OrganizationProfile = dynamic(
+  () => import("@clerk/nextjs").then((m) => m.OrganizationProfile),
+  { ssr: false, loading: () => <p role="status" className="muted">Loading agency members…</p> },
+);
 
 // Clerk's mounted account controls must not differ from their server placeholder.
 const WorkspaceAccount = dynamic(() => import("./workspace-account"), {
@@ -154,6 +175,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
     [resource],
   );
   const navigationDialog = useRef<HTMLDialogElement>(null);
+  const lastPathRef = useRef(pathname);
   useEffect(() => {
     if (!isLoaded) return;
     resource.setScope(
@@ -167,19 +189,22 @@ export function Workspace({ children }: { children: React.ReactNode }) {
       router.replace("/onboarding");
       return;
     }
-    void revalidate();
+    void revalidate({ maxAgeMs: 25_000 });
   }, [isLoaded, userId, sessionId, orgId, resource, revalidate, router]);
   useEffect(() => {
-    void revalidate();
-  }, [pathname, revalidate]);
+    if (lastPathRef.current === pathname) return;
+    lastPathRef.current = pathname;
+    if (!isLoaded || !userId || !orgId) return;
+    void revalidate({ maxAgeMs: 25_000 });
+  }, [pathname, isLoaded, userId, orgId, revalidate]);
   useEffect(() => {
     const update = () => {
-      if (document.visibilityState === "visible") void revalidate();
+      if (document.visibilityState === "visible") {
+        void revalidate({ maxAgeMs: 25_000 });
+      }
     };
-    window.addEventListener("focus", update);
     document.addEventListener("visibilitychange", update);
     return () => {
-      window.removeEventListener("focus", update);
       document.removeEventListener("visibilitychange", update);
     };
   }, [revalidate]);
@@ -189,7 +214,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
       !data?.cleanup.some((m) => m.cleanup_status === "pending")
     )
       return;
-    const timer = setInterval(() => void revalidate(), 5000);
+    const timer = setInterval(() => void revalidate({ force: true }), 5000);
     return () => clearInterval(timer);
   }, [data, revalidate]);
   const section = path[0] || "dashboard";
@@ -209,7 +234,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
       href={key === "dashboard" ? "/app" : `/app/${key}`}
       className={section === key ? "active" : ""}
       aria-current={section === key ? "page" : undefined}
-      prefetch
+      prefetch={false}
       onClick={(event) => {
         if (!event.defaultPrevented) navigationDialog.current?.close();
       }}
@@ -225,7 +250,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
         Skip to workspace
       </a>
       <aside className="sidebar">
-        <Link href="/app">
+        <Link href="/app" prefetch={false}>
           <Brand />
         </Link>
         <div>
@@ -305,6 +330,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
                   id={path[1]}
                   templates={data.templates || []}
                   branding={data.branding}
+                  refreshWorkspace={refresh}
                 />
               ) : section === "meetings" ? (
                 <>
@@ -367,7 +393,7 @@ function PageTitle({ title, subtitle }: { title: string; subtitle: string }) {
         <p className="muted">{subtitle}</p>
       </div>
       <Button asChild>
-        <Link href="/app/new">
+        <Link href="/app/new" prefetch={false}>
           <Plus size={16} /> Upload meeting
         </Link>
       </Button>
@@ -433,20 +459,20 @@ function Dashboard({
       </div>
       <div className="section-title row between">
         <h2>Recent meetings</h2>
-        <Link className="muted small row" href="/app/meetings">
+        <Link className="muted small row" href="/app/meetings" prefetch={false}>
           View all <ArrowUpRight size={14} />
         </Link>
       </div>
       <Meetings data={data} limit={6} />
       <div className="dashboard-next">
-        <Link href="/app/projects">
+        <Link href="/app/projects" prefetch={false}>
           <span className="eyebrow">ORGANIZE THE WORK</span>
           <h3>
             Clients & projects <ArrowUpRight size={17} />
           </h3>
           <p>Give each conversation a place in the project.</p>
         </Link>
-        <Link href="/app/approvals">
+        <Link href="/app/approvals" prefetch={false}>
           <span className="eyebrow">CLOSE THE LOOP</span>
           <h3>
             Client reviews <ArrowUpRight size={17} />
@@ -547,6 +573,7 @@ function Meetings({ data, limit }: { data: Bootstrap; limit?: number }) {
               <Button asChild variant="outline">
                 <Link
                   href={data.projects.length ? "/app/new" : "/app/projects"}
+                  prefetch={false}
                 >
                   {data.projects.length
                     ? "Upload a meeting"
@@ -573,6 +600,7 @@ function Meetings({ data, limit }: { data: Bootstrap; limit?: number }) {
                     <Link
                       className="meeting-title"
                       href={`/app/meetings/${m.id}`}
+                      prefetch={false}
                     >
                       {m.title}
                     </Link>
@@ -816,8 +844,8 @@ function Projects({
                   style={{ margin: "10px 0 0 30px" }}
                 >
                   <div>
-                    <h3><Link className="text-link" href={`/app/projects/${p.id}`}>{p.name} ↗</Link></h3>
-                    <Link className="small text-link" href={`/app/projects/${p.id}`}>Client intake & scope changes</Link>
+                    <h3><Link className="text-link" href={`/app/projects/${p.id}`} prefetch={false}>{p.name} ↗</Link></h3>
+                    <Link className="small text-link" href={`/app/projects/${p.id}`} prefetch={false}>Client intake & scope changes</Link>
                     <p className="small muted">
                       {p.description || "No description"} ·{" "}
                       {
@@ -837,6 +865,7 @@ function Projects({
                             key={m.id}
                             className="row meeting-title"
                             href={`/app/meetings/${m.id}`}
+                            prefetch={false}
                           >
                             <AudioLines size={13} />
                             {m.title}
@@ -865,6 +894,7 @@ function Projects({
                             style={{ marginRight: 12, color: "var(--primary)" }}
                             key={v.id}
                             href={`/app/meetings/${v.meeting_id}?version=${v.id}`}
+                            prefetch={false}
                           >
                             Approved brief ↗
                           </Link>
@@ -916,6 +946,7 @@ function Approvals({ data }: { data: Bootstrap }) {
                   <Link
                     className="meeting-title"
                     href={`/app/meetings/${m.id}?version=${l.version_id}`}
+                    prefetch={false}
                   >
                     {m.title}
                   </Link>

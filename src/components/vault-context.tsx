@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -125,23 +126,28 @@ export function VaultProvider({
     }
   }
 
+  const openUnlockModal = useCallback(() => {
+    setError("");
+    setModalOpen(true);
+  }, []);
+
+  const contextValue = useMemo<VaultContextValue>(
+    () => ({
+      vault,
+      isConfigured: Boolean(vault),
+      isUnlocked: Boolean(vault && dek),
+      dek,
+      setActiveDek: setDek,
+      lockVault,
+      unlockWithSecret,
+      setupVault,
+      openUnlockModal,
+    }),
+    [vault, dek, lockVault, unlockWithSecret, setupVault, openUnlockModal],
+  );
+
   return (
-    <VaultContext.Provider
-      value={{
-        vault,
-        isConfigured: Boolean(vault),
-        isUnlocked: Boolean(vault && dek),
-        dek,
-        setActiveDek: setDek,
-        lockVault,
-        unlockWithSecret,
-        setupVault,
-        openUnlockModal: () => {
-          setError("");
-          setModalOpen(true);
-        },
-      }}
-    >
+    <VaultContext.Provider value={contextValue}>
       {children}
       {modalOpen && vault && (
         <div className="vault-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="vault-unlock-title">

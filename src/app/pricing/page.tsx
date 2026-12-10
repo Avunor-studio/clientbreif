@@ -79,7 +79,7 @@ export default function PricingPage() {
               ))}
             </ul>
             <div className="workspace-plan-actions">
-              <Link className="btn btn-outline" href="/app">
+              <Link className="btn btn-outline" href="/app" prefetch={false}>
                 Start free workspace <ArrowUpRight size={16} aria-hidden="true" />
               </Link>
             </div>
@@ -87,7 +87,7 @@ export default function PricingPage() {
 
           <WorkspacePlan className="scenario-note pricing-card pricing-card-featured">
             {checkoutEnabled ? (
-              <Link className="btn btn-primary" href="/app/settings">
+              <Link className="btn btn-primary" href="/app/settings" prefetch={false}>
                 Open workspace billing <ArrowUpRight size={16} aria-hidden="true" />
               </Link>
             ) : (

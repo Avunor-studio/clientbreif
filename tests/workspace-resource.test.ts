@@ -176,4 +176,21 @@ describe("persistent workspace data", () => {
       });
     },
   );
+
+  it("skips redundant revalidations within maxAgeMs unless force is set", async () => {
+    const loader = vi
+      .fn()
+      .mockResolvedValueOnce({ orgId: "org_a", value: "first" })
+      .mockResolvedValueOnce({ orgId: "org_a", value: "forced" });
+    const resource = new WorkspaceResource<Data>(loader);
+    resource.setScope(agencyA);
+    await resource.refresh({ maxAgeMs: 25_000 });
+    await resource.refresh({ maxAgeMs: 25_000 });
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(resource.getSnapshot().data?.value).toBe("first");
+
+    await resource.refresh({ force: true, maxAgeMs: 25_000 });
+    expect(loader).toHaveBeenCalledTimes(2);
+    expect(resource.getSnapshot().data?.value).toBe("forced");
+  });
 });

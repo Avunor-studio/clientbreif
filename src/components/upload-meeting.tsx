@@ -149,13 +149,13 @@ export function UploadMeeting({
           Create a client and project before uploading a recording.
         </p>
         <Button asChild>
-          <Link href="/app/projects">Create a project</Link>
+          <Link href="/app/projects" prefetch={false}>Create a project</Link>
         </Button>
       </section>
     );
   return (
     <div className="stack" style={{ maxWidth: 780, margin: "0 auto" }}>
-      <Link href="/app" className="muted small row">
+      <Link href="/app" prefetch={false} className="muted small row">
         <ArrowLeft size={15} /> Back to overview
       </Link>
       <div className="page-title">
@@ -169,7 +169,7 @@ export function UploadMeeting({
           {data.allowance.remainingSeconds > 0
             ? `Available recording time: ${Math.floor(data.allowance.remainingSeconds / 60)} min ${data.allowance.remainingSeconds % 60} sec.`
             : "Your workspace has no recording time available right now."}{" "}
-          <Link href="/app/settings">View workspace plan</Link>
+          <Link href="/app/settings" prefetch={false}>View workspace plan</Link>
         </span>
         {data.allowance.remainingSeconds === 0 && (
           <Button type="button" size="sm" onClick={() => setPaywallOpen(true)}>
@@ -354,7 +354,7 @@ export function UploadMeeting({
           )}
           {meeting && (
             <Button asChild variant="ghost">
-              <Link href={`/app/meetings/${meeting.id}`}>Open meeting</Link>
+              <Link href={`/app/meetings/${meeting.id}`} prefetch={false}>Open meeting</Link>
             </Button>
           )}
         </div>

@@ -35,10 +35,10 @@ export function MarketingNav() {
           ))}
         </nav>
         <div className="marketing-nav-actions">
-          <Link className="nav-signin" href="/sign-in">
+          <Link className="nav-signin" href="/sign-in" prefetch={false}>
             Sign in
           </Link>
-          <Link className="btn btn-primary" href="/app">
+          <Link className="btn btn-primary" href="/app" prefetch={false}>
             Create workspace <ArrowUpRight size={15} aria-hidden="true" />
           </Link>
         </div>
@@ -59,8 +59,8 @@ export function MarketingNav() {
                 {label}
               </Link>
             ))}
-            <Link href="/sign-in">Sign in</Link>
-            <Link href="/app">
+            <Link href="/sign-in" prefetch={false}>Sign in</Link>
+            <Link href="/app" prefetch={false}>
               Create workspace <ArrowUpRight size={16} />
             </Link>
           </nav>

@@ -21,6 +21,7 @@ export class WorkspaceResource<T extends { orgId: string }> {
   private listeners = new Set<() => void>();
   private inFlight: { generation: number; promise: Promise<void> } | null =
     null;
+  private lastLoadedAt = 0;
 
   constructor(private load: () => Promise<T>) {}
 
@@ -44,12 +45,22 @@ export class WorkspaceResource<T extends { orgId: string }> {
     this.scope = scope;
     this.generation++;
     this.inFlight = null;
+    this.lastLoadedAt = 0;
     this.publish({ scopeKey, data: null, error: "" });
   }
 
-  refresh = (options?: { force?: boolean }): Promise<void> => {
+  refresh = (options?: { force?: boolean; maxAgeMs?: number }): Promise<void> => {
     const scope = this.scope;
     if (!scope) return Promise.resolve();
+    if (
+      !options?.force &&
+      options?.maxAgeMs &&
+      this.snapshot.data &&
+      this.lastLoadedAt > 0 &&
+      Date.now() - this.lastLoadedAt < options.maxAgeMs
+    ) {
+      return Promise.resolve();
+    }
     // A successful mutation needs a response started after the write, not an
     // already-running navigation refresh that may contain pre-write data.
     if (options?.force && this.inFlight) {
@@ -71,6 +82,7 @@ export class WorkspaceResource<T extends { orgId: string }> {
           });
           return;
         }
+        this.lastLoadedAt = Date.now();
         this.publish({ ...this.snapshot, data, error: "" });
       })
       .catch((error: unknown) => {

@@ -105,12 +105,14 @@ export async function publicIntake(req: NextRequest, action: string) {
   }
   const linkIsEncrypted = link.encryption_version === 1;
   if (action === "read") {
-    const project = checked(await db.from("projects").select("name").eq("id", link.project_id).single());
-    const response = checked(await db.from("intake_responses").select("id").eq("link_id", link.id).maybeSingle());
-    const [branding, customQuestions] = await Promise.all([
+    const [projectRes, responseRes, branding, customQuestions] = await Promise.all([
+      db.from("projects").select("name").eq("id", link.project_id).single(),
+      db.from("intake_responses").select("id").eq("link_id", link.id).maybeSingle(),
       loadPublicBranding(link.organization_id),
       loadTemplateQuestions(link.template_id),
     ]);
+    const project = checked(projectRes);
+    const response = checked(responseRes);
     // No prior answers, contact details, internal description, or other project data is exposed.
     return {
       projectName: project.name,

@@ -353,6 +353,11 @@ async function handle(
     const ctx = await context(false, { processing: startsProcessing(method, path) });
     const db = ctx.db;
     const organization_id = ctx.orgId;
+    const requireAdmin = () => {
+      if (!ctx.isAdmin) {
+        throw new HttpError(403, "An agency admin is required for this action.");
+      }
+    };
     if (method === "GET" && path.join("/") === "billing/status") {
       const allowance = checked(
         await adminDb().rpc("recording_allowance", { p_org: organization_id }),
@@ -420,7 +425,20 @@ async function handle(
       return ok({ requested: true });
     }
     if (path[0] === "bootstrap" && method === "GET") {
-      const results = await Promise.all([
+      const [
+        clientsRes,
+        projectsRes,
+        meetingsRes,
+        linksRes,
+        versionsRes,
+        runsRes,
+        cleanupRes,
+        projectRunsRes,
+        allowanceRes,
+        brandingRes,
+        templatesRes,
+        vaultRes,
+      ] = await Promise.all([
         db
           .from("clients")
           .select("*")
@@ -456,10 +474,6 @@ async function handle(
           : { data: [], error: null },
         db.from("project_runs").select("id,project_id,kind,status,created_at,finished_at,error"),
         adminDb().rpc("recording_allowance", { p_org: organization_id }),
-      ]);
-      const [clients, projects, meetings, links, versions, runs, cleanup, projectRuns, allowance] =
-        results.map(checked);
-      const [brandingRes, templatesRes, vaultRes] = await Promise.all([
         db
           .from("workspace_branding")
           .select("display_name,logo_url,accent_color,footer_note")
@@ -477,6 +491,15 @@ async function handle(
           .eq("organization_id", organization_id)
           .maybeSingle(),
       ]);
+      const clients = checked(clientsRes);
+      const projects = checked(projectsRes);
+      const meetings = checked(meetingsRes);
+      const links = checked(linksRes);
+      const versions = checked(versionsRes);
+      const runs = checked(runsRes);
+      const cleanup = checked(cleanupRes);
+      const projectRuns = checked(projectRunsRes);
+      const allowance = checked(allowanceRes);
       const branding = brandingRes.error
         ? isMissingSchemaError(brandingRes.error)
           ? null
@@ -534,7 +557,7 @@ async function handle(
         return ok({ vault, auditLogs });
       }
       if (method === "POST") {
-        await context(true);
+        requireAdmin();
         const input = vaultInitSchema.parse(await readJsonObject(req));
         const existing = await adminDb()
           .from("workspace_vaults")
@@ -568,7 +591,7 @@ async function handle(
         return ok({ vault: saved }, 201);
       }
       if (method === "PATCH") {
-        await context(true);
+        requireAdmin();
         const input = vaultUpdateSchema.parse(await readJsonObject(req));
         const existing = checked(
           await adminDb()
@@ -632,7 +655,7 @@ async function handle(
         return ok(checked(res));
       }
       if (method === "PATCH") {
-        await context(true);
+        requireAdmin();
         const input = brandingInputSchema.parse(await readJsonObject(req));
         const saved = checked(
           await adminDb()
@@ -660,7 +683,7 @@ async function handle(
         return ok(checked(res));
       }
       if (method === "POST" && path.length === 1) {
-        await context(true);
+        requireAdmin();
         const input = templateInputSchema.parse(await readJsonObject(req));
         if (input.is_default) {
           checked(
@@ -684,7 +707,7 @@ async function handle(
         return ok(created, 201);
       }
       if (path.length === 2 && (method === "PATCH" || method === "DELETE")) {
-        await context(true);
+        requireAdmin();
         const templateId = idSchema.parse(path[1]);
         if (method === "PATCH") {
           const input = templateInputSchema.parse(await readJsonObject(req));
@@ -1217,7 +1240,7 @@ async function handle(
         return ok({ id: saved.id, encrypted: true }, 201);
       }
       if (method === "POST" && path[2] === "share") {
-        await context(true);
+        requireAdmin();
         const input = z
           .object({
             versionId: idSchema,
@@ -1303,7 +1326,7 @@ async function handle(
         );
       }
       if (method === "POST" && path[2] === "revoke") {
-        await context(true);
+        requireAdmin();
         const input = z.object({ linkId: idSchema }).parse(await readJsonObject(req));
         const versions = checked(
           await db.from("output_versions").select("id").eq("meeting_id", id),
@@ -1325,7 +1348,7 @@ async function handle(
         return ok({ revoked: true });
       }
       if (deleteMeetingRequest || deleteRecordingRequest || retryCleanup) {
-        await context(true);
+        requireAdmin();
         if (retryCleanup) {
           const cleanup = checked(await adminDb()
             .from("meetings")

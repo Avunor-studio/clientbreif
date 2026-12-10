@@ -44,7 +44,7 @@ export function MarketingLayout({
             <Link href="/pricing">Pricing</Link>
             <Link href="/how-it-works#recordings">Recording &amp; data</Link>
             <Link href="/#faq">FAQ</Link>
-            <Link href="/sign-in">Sign in</Link>
+            <Link href="/sign-in" prefetch={false}>Sign in</Link>
             <Link href="/privacy">Privacy</Link>
             <Link href="/terms">Terms</Link>
             <Link href="/refund-policy">Refund policy</Link>
@@ -78,7 +78,7 @@ export function WorkspaceCta() {
           Includes a 14-day free trial with 60 recording minutes, no card
           required.
         </p>
-        <Link href="/app" className="btn btn-primary">
+        <Link href="/app" prefetch={false} className="btn btn-primary">
           Create your workspace <ArrowUpRight size={17} aria-hidden="true" />
         </Link>
       </div>

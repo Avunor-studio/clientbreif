@@ -165,7 +165,7 @@ export default function Home() {
           draft, and share a white-labeled brief for client sign-off.
         </p>
         <div className="home-actions">
-          <Link className="btn btn-primary" href="/app">
+          <Link className="btn btn-primary" href="/app" prefetch={false}>
             Create a workspace <ArrowUpRight size={16} aria-hidden="true" />
           </Link>
           <a className="btn btn-outline" href="#outputs">

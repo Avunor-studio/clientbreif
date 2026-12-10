@@ -8,6 +8,7 @@ import {
 } from "react";
 import {
   motion,
+  useInView,
   useMotionValue,
   useReducedMotion,
   useSpring,
@@ -24,6 +25,8 @@ import {
 
 export function HeroSection3D({ children }: { children: ReactNode }) {
   const sectionRef = useRef<HTMLElement>(null);
+  const rectRef = useRef<DOMRect | null>(null);
+  const inView = useInView(sectionRef, { amount: 0.05 });
   const reduced = useReducedMotion();
 
   const rawX = useMotionValue(0);
@@ -31,13 +34,22 @@ export function HeroSection3D({ children }: { children: ReactNode }) {
 
   const gridShiftX = useTransform(smoothX, [-0.5, 0.5], [8, -8]);
 
+  function handleMouseEnter() {
+    if (reduced || !sectionRef.current) return;
+    rectRef.current = sectionRef.current.getBoundingClientRect();
+  }
+
   function handleMouseMove(e: React.MouseEvent<HTMLElement>) {
     if (reduced || !sectionRef.current) return;
-    const rect = sectionRef.current.getBoundingClientRect();
-    rawX.set((e.clientX - rect.left) / rect.width - 0.5);
+    const rect = rectRef.current ?? sectionRef.current.getBoundingClientRect();
+    rectRef.current = rect;
+    if (rect.width > 0) {
+      rawX.set((e.clientX - rect.left) / rect.width - 0.5);
+    }
   }
 
   function handleMouseLeave() {
+    rectRef.current = null;
     rawX.set(0);
   }
 
@@ -45,6 +57,7 @@ export function HeroSection3D({ children }: { children: ReactNode }) {
     <section
       ref={sectionRef}
       className="hero-shell"
+      onMouseEnter={handleMouseEnter}
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
     >
@@ -61,7 +74,7 @@ export function HeroSection3D({ children }: { children: ReactNode }) {
             }
           >
             <div className="hero-horizon-grid" />
-            {!reduced && (
+            {!reduced && inView && (
               <motion.div
                 className="hero-horizon-sweep"
                 animate={{ y: ["-25%", "115%"] }}
@@ -89,10 +102,12 @@ export function HeroSection3D({ children }: { children: ReactNode }) {
 const waveHeights = [0.45, 0.95, 0.65, 1, 0.5];
 
 export function Hero3DStage({ children }: { children: ReactNode }) {
+  const stageRef = useRef<HTMLDivElement>(null);
+  const inView = useInView(stageRef, { amount: 0.05 });
   const reduced = useReducedMotion();
 
   return (
-    <div className="hero-preview-stage">
+    <div ref={stageRef} className="hero-preview-stage">
       <motion.figure
         className="workspace-preview hero-preview-frame"
         initial={reduced ? false : { opacity: 0, y: 18 }}
@@ -128,12 +143,12 @@ export function Hero3DStage({ children }: { children: ReactNode }) {
                   <motion.span
                     key={idx}
                     animate={
-                      reduced
+                      reduced || !inView
                         ? undefined
                         : { scaleY: [h, 0.35 + ((idx * 0.25) % 0.65), h] }
                     }
                     transition={
-                      reduced
+                      reduced || !inView
                         ? undefined
                         : {
                             duration: 1.1 + idx * 0.16,
@@ -219,20 +234,23 @@ const stackLayers = [
 ];
 
 export function DocumentStack3D() {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const inView = useInView(containerRef, { amount: 0.1 });
   const [active, setActive] = useState(0);
   const [paused, setPaused] = useState(false);
   const reduced = useReducedMotion();
 
   useEffect(() => {
-    if (paused || reduced) return;
+    if (paused || reduced || !inView) return;
     const timer = setInterval(() => {
       setActive((prev) => (prev + 1) % stackLayers.length);
     }, 4400);
     return () => clearInterval(timer);
-  }, [paused, reduced]);
+  }, [paused, reduced, inView]);
 
   return (
     <div
+      ref={containerRef}
       className="doc-stack-section"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
@@ -328,6 +346,7 @@ export function TiltCard3D({
   className?: string;
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
+  const rectRef = useRef<DOMRect | null>(null);
   const reduced = useReducedMotion();
 
   const x = useMotionValue(0);
@@ -338,14 +357,23 @@ export function TiltCard3D({
   const rotateX = useTransform(sy, [-0.5, 0.5], [7, -7]);
   const rotateY = useTransform(sx, [-0.5, 0.5], [-7, 7]);
 
+  function handleEnter() {
+    if (reduced || !cardRef.current) return;
+    rectRef.current = cardRef.current.getBoundingClientRect();
+  }
+
   function handleMove(e: React.MouseEvent<HTMLDivElement>) {
     if (reduced || !cardRef.current) return;
-    const rect = cardRef.current.getBoundingClientRect();
-    x.set((e.clientX - rect.left) / rect.width - 0.5);
-    y.set((e.clientY - rect.top) / rect.height - 0.5);
+    const rect = rectRef.current ?? cardRef.current.getBoundingClientRect();
+    rectRef.current = rect;
+    if (rect.width > 0 && rect.height > 0) {
+      x.set((e.clientX - rect.left) / rect.width - 0.5);
+      y.set((e.clientY - rect.top) / rect.height - 0.5);
+    }
   }
 
   function handleLeave() {
+    rectRef.current = null;
     x.set(0);
     y.set(0);
   }
@@ -354,6 +382,7 @@ export function TiltCard3D({
     <motion.div
       ref={cardRef}
       className={`tilt-card-3d ${className}`.trim()}
+      onMouseEnter={handleEnter}
       onMouseMove={handleMove}
       onMouseLeave={handleLeave}
       style={

@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   AudioLines,
@@ -75,11 +76,14 @@ export function MeetingEditor({
   id,
   templates = [],
   branding = null,
+  refreshWorkspace,
 }: {
   id: string;
   templates?: WorkspaceTemplate[];
   branding?: WorkspaceBranding | null;
+  refreshWorkspace?: () => Promise<void>;
 }) {
+  const router = useRouter();
   const { isConfigured: vaultConfigured, isUnlocked: vaultUnlocked, dek, openUnlockModal } = useVault();
   const [data, setData] = useState<Detail | null>(null);
   const [vaultLocked, setVaultLocked] = useState(false);
@@ -333,10 +337,16 @@ export function MeetingEditor({
       document.getElementById(`segment-${segment.id}`)?.scrollIntoView({ block: "nearest" });
     }
   }, [segments]);
+  const needsPolling = Boolean(
+    data &&
+      (["uploading", "transcribing", "generating"].includes(data.meeting.status) ||
+        data.meeting.cleanup_status === "pending"),
+  );
   useEffect(() => {
+    if (!needsPolling) return;
     const timer = setInterval(() => void load(), 5000);
     return () => clearInterval(timer);
-  }, [load]);
+  }, [needsPolling, load]);
   useEffect(() => {
     if (!dirty && !transcriptDirty) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -462,7 +472,7 @@ export function MeetingEditor({
     return (
       <div className="stack">
         <div className="row between meeting-navigation">
-          <Link href="/app/meetings" className="row muted small">
+          <Link href="/app/meetings" prefetch={false} className="row muted small">
             <ArrowLeft size={14} /> All meetings
           </Link>
         </div>
@@ -538,10 +548,10 @@ export function MeetingEditor({
   return (
     <div className="stack">
       <div className="row between meeting-navigation">
-        <Link href="/app/meetings" className="row muted small">
+        <Link href="/app/meetings" prefetch={false} className="row muted small">
           <ArrowLeft size={14} /> All meetings
         </Link>
-        <Link className="small text-link" href={`/app/projects/${m.project_id}`}>
+        <Link className="small text-link" href={`/app/projects/${m.project_id}`} prefetch={false}>
           Project intake &amp; scope changes ↗
         </Link>
       </div>
@@ -1601,9 +1611,10 @@ export function MeetingEditor({
                         `meetings/${id}${deleteKind === "recording" ? "/recording" : ""}`,
                         "DELETE",
                       );
-                      if (deleteKind === "meeting")
-                        window.location.assign("/app/meetings");
-                      else {
+                      if (deleteKind === "meeting") {
+                        if (refreshWorkspace) await refreshWorkspace();
+                        router.push("/app/meetings");
+                      } else {
                         setDeleteKind(null);
                         await load();
                       }
