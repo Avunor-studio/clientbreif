@@ -47,6 +47,7 @@ export function MarketingLayout({
             <Link href="/sign-in">Sign in</Link>
             <Link href="/privacy">Privacy</Link>
             <Link href="/terms">Terms</Link>
+            <Link href="/refund-policy">Refund policy</Link>
             <a href="/llms.txt">llms.txt</a>
             <a href="/pricing.md">pricing.md</a>
           </nav>

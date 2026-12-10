@@ -9,8 +9,9 @@ export const publicPaths = [
   "/pricing",
   "/privacy",
   "/terms",
+  "/refund-policy",
 ] as const;
-export const SITE_LAST_UPDATED = "2026-12-08";
+export const SITE_LAST_UPDATED = "2026-12-10";
 const workspaceImage = "/images/clientbrief-meeting-workspace.jpg";
 export const privatePaths = [
   "/app",

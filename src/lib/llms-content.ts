@@ -27,8 +27,9 @@ Last updated: ${SITE_LAST_UPDATED}
 - [Pricing](${originUrl("/pricing")}): Trial and Agency Workspace pricing
 - [Structured Pricing (Markdown)](${originUrl("/pricing.md")}): Machine-readable pricing tiers, limits, and inclusions
 - [Full Documentation (Markdown)](${originUrl("/llms-full.txt")}): Complete product reference for AI systems
-- [Privacy Policy](${originUrl("/privacy")}): Data handling, recording privacy, and tenant isolation
-- [Terms of Service](${originUrl("/terms")}): Terms governing agency workspaces and content ownership
+- [Privacy Policy](${originUrl("/privacy")}): Data handling, zero-knowledge encryption, and tenant isolation
+- [Terms of Service](${originUrl("/terms")}): Terms governing agency workspaces, Paddle billing, and content ownership
+- [Refund Policy](${originUrl("/refund-policy")}): 14-day refund and anytime cancellation policy (Merchant of Record: Paddle.com)
 `;
 }
 

@@ -97,6 +97,19 @@ export default function PricingPage() {
         </div>
 
         <p className="pricing-agent-link">
+          Orders are processed by Paddle.com (Merchant of Record) with a{" "}
+          <Link className="text-link" href="/refund-policy">
+            14-day refund policy
+          </Link>{" "}
+          ·{" "}
+          <Link className="text-link" href="/terms">
+            Terms of Service
+          </Link>{" "}
+          ·{" "}
+          <Link className="text-link" href="/privacy">
+            Privacy Policy
+          </Link>
+          <br />
           Machine-readable pricing specification:{" "}
           <a className="text-link" href="/pricing.md">
             /pricing.md

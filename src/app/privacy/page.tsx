@@ -4,11 +4,12 @@ import { publicMetadata } from "@/lib/seo";
 
 const title = "Privacy Policy — ClientBrief";
 const description =
-  "How ClientBrief by Avunor Studio collects, uses, stores, and protects your account information, meeting recordings, transcripts, and client briefs.";
+  "How ClientBrief by Avunor Studio collects, encrypts, uses, stores, and protects your account information, meeting recordings, transcripts, and client briefs.";
 
 export const metadata = publicMetadata(title, description, "/privacy", [
   "ClientBrief privacy policy",
-  "meeting transcription privacy",
+  "Avunor Studio privacy",
+  "zero-knowledge meeting transcription privacy",
 ]);
 
 export default function PrivacyPage() {
@@ -23,8 +24,9 @@ export default function PrivacyPage() {
         <span className="eyebrow">Legal</span>
         <h1>Privacy Policy</h1>
         <p>
-          How ClientBrief (operated by Avunor Studio) handles your account data,
-          meeting recordings, transcripts, and shared client briefs.
+          How ClientBrief (operated by <strong>Avunor Studio</strong>) handles
+          and protects your account data, meeting recordings, transcripts, and
+          shared client portals.
         </p>
         <div>
           <span className="subpage-meta">Effective December 2026</span>
@@ -33,34 +35,52 @@ export default function PrivacyPage() {
 
       <article className="legal-body site-width">
         <section>
-          <h2>1. Information We Collect</h2>
+          <h2>1. Data Controller &amp; Information We Collect</h2>
+          <p>
+            ClientBrief (<code>www.clientbrief.online</code>) is operated by{" "}
+            <strong>Avunor Studio</strong> (contact:{" "}
+            <a className="text-link" href="mailto:avunorstudio@gmail.com">
+              avunorstudio@gmail.com
+            </a>
+            ). We collect only the information needed to operate your workspace:
+          </p>
           <ul>
             <li>
               <strong>Account &amp; authentication data:</strong> Name, email
-              address, profile image, and organization membership provided when
-              you sign up or sign in (including via Google OAuth through Clerk).
+              address, profile image, and agency organization membership
+              provided when you sign up or sign in (including via Google OAuth
+              through Clerk).
             </li>
             <li>
               <strong>Workspace &amp; project content:</strong> Audio and video
-              meeting recordings you upload, generated transcripts, speaker
-              edits, project briefs, version history, intake form responses,
-              custom templates, and agency branding assets.
+              meeting recordings you upload, transcripts, speaker edits, project
+              briefs, version history, intake form responses, custom templates,
+              and agency branding assets.
             </li>
             <li>
-              <strong>Client review activity:</strong> Comments, approval
-              decisions, and reviewer details submitted through revocable client
-              review links.
+              <strong>Client portal activity:</strong> Reviewer name, email,
+              approval decision, comments, and intake answers submitted through
+              revocable 7-day client links.
             </li>
             <li>
-              <strong>Billing &amp; usage metadata:</strong> Subscription status
-              and workspace usage metrics (such as recording minutes consumed).
-              Payment card details are processed by our payment provider and are
-              never stored on our servers.
+              <strong>Billing &amp; usage metadata:</strong> Workspace plan
+              status, billing period dates, and recording minutes consumed.
+              Orders and payment details are collected and processed by{" "}
+              <strong>Paddle.com</strong> as Merchant of Record under{" "}
+              <a
+                className="text-link"
+                href="https://www.paddle.com/legal/privacy"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Paddle&rsquo;s Privacy Notice
+              </a>
+              —payment card numbers are never stored on ClientBrief servers.
             </li>
             <li>
-              <strong>Technical &amp; analytics data:</strong> Standard request
-              logs, device/browser metadata, and product analytics used to keep
-              the service reliable and improve workflows.
+              <strong>Technical &amp; product analytics data:</strong> Standard
+              request logs, error telemetry, and privacy-scoped product usage
+              events needed to keep the service reliable.
             </li>
           </ul>
         </section>
@@ -69,8 +89,8 @@ export default function PrivacyPage() {
           <h2>2. How We Use Your Information</h2>
           <ul>
             <li>
-              Authenticate users, manage agency organizations, and enforce
-              workspace access controls.
+              Authenticate users, manage Clerk agency organizations, and enforce
+              per-organization and private-meeting access controls.
             </li>
             <li>
               Transcribe uploaded meeting recordings and generate source-cited
@@ -78,24 +98,60 @@ export default function PrivacyPage() {
             </li>
             <li>
               Host white-labeled client intake forms and revocable brief review
-              portals requested by your workspace administrators.
+              portals created by your workspace administrators.
             </li>
             <li>
-              Process workspace trials, subscriptions, and usage limits.
+              Manage workspace free trials, paid subscriptions, and shared
+              recording allowances.
             </li>
             <li>
-              Maintain security, prevent abuse, troubleshoot issues, and provide
-              customer support.
+              Maintain security, prevent abuse, troubleshoot issues, and respond
+              to support requests.
             </li>
           </ul>
           <p>
-            We do not sell your personal information or use your uploaded
-            recordings, transcripts, or project briefs for advertising.
+            We do not sell your personal information, share your client content
+            with data brokers, or use your uploaded recordings, transcripts, or
+            project briefs for advertising.
           </p>
         </section>
 
         <section>
-          <h2>3. Google Sign-In Data</h2>
+          <h2>3. Zero-Knowledge Encryption &amp; Third-Party Audio Purge</h2>
+          <p>
+            Workspaces can enable ClientBrief&rsquo;s{" "}
+            <strong>Zero-Knowledge Encryption Vault</strong> in Settings:
+          </p>
+          <ul>
+            <li>
+              <strong>Client-side AES-256-GCM encryption:</strong> Transcripts,
+              briefs, decisions, tasks, follow-up drafts, and shared client
+              review/intake payloads are encrypted in your browser using a
+              workspace key wrapped via PBKDF2-SHA256 (600,000 iterations). Your
+              passphrase, recovery key, and decrypted key never leave your
+              browser memory.
+            </li>
+            <li>
+              <strong>Immediate AssemblyAI purge:</strong> Third-party
+              transcription jobs on AssemblyAI are deleted automatically as soon
+              as transcription completes or fails.
+            </li>
+            <li>
+              <strong>Optional zero audio retention:</strong> When auto-delete
+              audio is enabled in your vault settings, raw recordings are also
+              deleted from private Storage immediately after transcription.
+            </li>
+            <li>
+              <strong>Ephemeral AI drafting:</strong> For encrypted workspaces,
+              decrypted transcript text sent for AI brief drafting is processed
+              strictly in memory and is never written to the database in
+              plaintext.
+            </li>
+          </ul>
+        </section>
+
+        <section>
+          <h2>4. Google Sign-In Data</h2>
           <p>
             When you sign in with Google, ClientBrief requests only basic
             profile information (your name, email address, and profile picture)
@@ -105,7 +161,20 @@ export default function PrivacyPage() {
         </section>
 
         <section>
-          <h2>4. Service Providers &amp; Sub-processors</h2>
+          <h2>5. Cookies &amp; Product Analytics</h2>
+          <p>
+            ClientBrief uses essential authentication cookies (via Clerk) to
+            keep you signed in securely and protect API requests against
+            cross-site request forgery. We use PostHog proxied through our own
+            domain for basic product analytics with{" "}
+            <strong>session replay disabled</strong> and automatic stripping of
+            URL fragments (including <code>#token</code> and <code>#k</code>{" "}
+            decryption keys). We do not run third-party advertising trackers.
+          </p>
+        </section>
+
+        <section>
+          <h2>6. Service Providers &amp; Sub-processors</h2>
           <p>
             We rely on trusted infrastructure providers to operate ClientBrief,
             each bound by confidentiality and data-processing obligations:
@@ -117,11 +186,11 @@ export default function PrivacyPage() {
             </li>
             <li>
               <strong>Supabase:</strong> Database storage, row-level access
-              control, and media storage.
+              control (RLS), and private media storage.
             </li>
             <li>
               <strong>AssemblyAI:</strong> Speech-to-text transcription and
-              language detection for uploaded recordings.
+              language detection (jobs auto-deleted on completion).
             </li>
             <li>
               <strong>Google AI (Gemini):</strong> Generating structured,
@@ -140,54 +209,66 @@ export default function PrivacyPage() {
               synchronization.
             </li>
             <li>
-              <strong>PostHog:</strong> Privacy-conscious product analytics.
+              <strong>PostHog:</strong> Privacy-conscious product analytics
+              (session replay disabled).
             </li>
           </ul>
         </section>
 
         <section>
-          <h2>5. Access Controls, Retention &amp; Deletion</h2>
+          <h2>7. Access Controls, Retention &amp; Deletion</h2>
           <p>
-            Workspace data is scoped to your organization. Recordings,
-            transcripts, and internal tasks remain inside your agency workspace
-            and are never exposed on client review links. Administrators can
-            revoke client review links at any time and delete recordings,
-            meetings, or projects from the workspace.
+            All workspace data is isolated per organization via Postgres
+            Row-Level Security (RLS), with optional per-meeting{" "}
+            <strong>Private</strong> visibility restricted to the uploader and
+            workspace admins. Administrators can revoke client review/intake
+            links at any time and delete recordings, meetings, or projects from
+            the workspace.
           </p>
           <p>
-            We retain your data for as long as your account or workspace remains
-            active, or as needed to comply with legal obligations and resolve
-            disputes. When you delete content or close your account, we remove
-            associated records from active systems within a reasonable period.
-          </p>
-        </section>
-
-        <section>
-          <h2>6. Security</h2>
-          <p>
-            We use encrypted connections (HTTPS/TLS), tenant-isolated database
-            access policies, scoped authentication tokens, and an optional
-            client-side Zero-Knowledge Vault (AES-256-GCM + PBKDF2-SHA256) to
-            protect your transcripts, briefs, and client portals. No online
-            service can guarantee absolute security, so please keep your account
-            credentials, recovery key, and share links protected.
+            We retain account and workspace data while your workspace remains
+            active or as required by law (such as tax and billing records
+            retained by Paddle). When you delete a meeting or request account
+            deletion, we purge associated recordings, transcripts, outputs, and
+            links from active systems promptly.
           </p>
         </section>
 
         <section>
-          <h2>7. Your Rights &amp; Contact</h2>
+          <h2>8. Your Privacy Rights (GDPR, CCPA &amp; DPDP)</h2>
           <p>
-            Depending on your jurisdiction, you may have the right to access,
-            correct, export, or delete your personal information. You can export
-            your transcripts, briefs, and tasks directly inside ClientBrief, or
-            contact Avunor Studio for privacy and deletion requests.
+            Depending on your location (including the EU/UK under GDPR,
+            California under CCPA/CPRA, and India under the DPDP Act), you have
+            the right to access, correct, export, restrict, or delete your
+            personal data, and to withdraw consent where processing is based on
+            consent. You can export your transcripts, briefs, and tasks directly
+            inside ClientBrief, or email{" "}
+            <a className="text-link" href="mailto:avunorstudio@gmail.com">
+              avunorstudio@gmail.com
+            </a>{" "}
+            to exercise any privacy request. We respond within 30 days.
           </p>
+        </section>
+
+        <section>
+          <h2>9. Security &amp; Contact</h2>
           <p>
-            For questions about this Privacy Policy, review our{" "}
+            We protect your data using HTTPS/TLS with HSTS, tenant-isolated
+            database policies, scoped authentication tokens, and our optional
+            client-side Zero-Knowledge Vault. For privacy questions, also review
+            our{" "}
             <Link className="text-link" href="/terms">
               Terms of Service
             </Link>{" "}
-            or reach out via your workspace support contact at Avunor Studio.
+            and{" "}
+            <Link className="text-link" href="/refund-policy">
+              Refund Policy
+            </Link>
+            , or contact <strong>Avunor Studio</strong> at{" "}
+            <a className="text-link" href="mailto:avunorstudio@gmail.com">
+              avunorstudio@gmail.com
+            </a>
+            .
           </p>
         </section>
       </article>
