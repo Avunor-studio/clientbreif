@@ -230,6 +230,25 @@ async function reviewRead(token: string) {
   };
 }
 
+function allowedOrigins(req: NextRequest): Set<string> {
+  const origins = new Set<string>();
+  const add = (value?: string | null) => {
+    if (!value) return;
+    try {
+      const normalized = value.includes("://") ? value : `https://${value}`;
+      origins.add(new URL(normalized).origin);
+    } catch {
+      // Ignore malformed env values
+    }
+  };
+  add(req.url);
+  add(process.env.APP_URL);
+  add(process.env.NEXT_PUBLIC_SITE_URL);
+  add(process.env.VERCEL_PROJECT_PRODUCTION_URL);
+  add(process.env.VERCEL_URL);
+  return origins;
+}
+
 async function handle(
   req: NextRequest,
   { params }: { params: Promise<{ path: string[] }> },
@@ -240,9 +259,9 @@ async function handle(
     if (method !== "GET") {
       const origin = req.headers.get("origin");
       const fetchSite = req.headers.get("sec-fetch-site");
-      const allowed = new URL(process.env.APP_URL || req.url).origin;
+      const allowed = allowedOrigins(req);
       if (
-        (origin && (origin === "null" || origin !== allowed)) ||
+        (origin && (origin === "null" || !allowed.has(origin))) ||
         fetchSite === "cross-site"
       )
         throw new HttpError(403, "Request origin is not allowed.");
