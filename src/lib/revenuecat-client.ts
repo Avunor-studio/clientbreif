@@ -1,11 +1,28 @@
 "use client";
 
-import type { CustomerInfo, Package, Purchases } from "@revenuecat/purchases-js";
+import type {
+  BrandingAppearance,
+  CustomerInfo,
+  Package,
+  Purchases,
+} from "@revenuecat/purchases-js";
 import {
   getRevenueCatEntitlementId,
   getRevenueCatOfferingId,
   getRevenueCatWebApiKey,
 } from "./revenuecat-config";
+
+const clientBriefCheckoutBranding: Partial<BrandingAppearance> = {
+  color_buttons_primary: "#111111",
+  color_buttons_primary_text: "#ffffff",
+  color_accent: "#111111",
+  color_error: "#a0382f",
+  color_product_info_bg: "#f7f7f8",
+  color_form_bg: "#ffffff",
+  color_page_bg: "#ffffff",
+  shapes: "default",
+  show_product_description: true,
+};
 
 let activeAppUserId: string | null = null;
 
@@ -74,6 +91,7 @@ export async function launchRevenueCatPaywall({
       ...(htmlTarget ? { htmlTarget } : {}),
       ...(customerEmail ? { customerEmail } : {}),
       ...(normalizedDiscountCode ? { discountCode: normalizedDiscountCode } : {}),
+      brandingAppearanceOverride: clientBriefCheckoutBranding,
       showDiscountCodeField: true,
       metadata: {
         organization_id: orgId,
@@ -118,6 +136,7 @@ export async function purchaseRevenueCatPackage({
       rcPackage,
       ...(customerEmail ? { customerEmail } : {}),
       ...(normalizedDiscountCode ? { discountCode: normalizedDiscountCode } : {}),
+      brandingAppearanceOverride: clientBriefCheckoutBranding,
       showDiscountCodeField: true,
       metadata: {
         organization_id: orgId,
