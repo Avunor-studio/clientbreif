@@ -51,6 +51,7 @@ const auditLabels: Record<string, string> = {
   review_link_revoked: "Client review link revoked",
   meeting_visibility_updated: "Meeting privacy updated",
   meeting_deleted: "Meeting deleted",
+  subscription_synced: "Workspace subscription synced",
 };
 
 export function SecurityVaultCard({

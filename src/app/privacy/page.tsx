@@ -132,7 +132,12 @@ export default function PrivacyPage() {
               workflow execution.
             </li>
             <li>
-              <strong>RevenueCat:</strong> Subscription and billing management.
+              <strong>Paddle.com:</strong> Merchant of Record, checkout
+              processing, invoicing, and global tax compliance.
+            </li>
+            <li>
+              <strong>RevenueCat:</strong> Subscription and entitlement
+              synchronization.
             </li>
             <li>
               <strong>PostHog:</strong> Privacy-conscious product analytics.
@@ -161,9 +166,11 @@ export default function PrivacyPage() {
           <h2>6. Security</h2>
           <p>
             We use encrypted connections (HTTPS/TLS), tenant-isolated database
-            access policies, and scoped authentication tokens to protect your
-            data. No online service can guarantee absolute security, so please
-            keep your account credentials and share links protected.
+            access policies, scoped authentication tokens, and an optional
+            client-side Zero-Knowledge Vault (AES-256-GCM + PBKDF2-SHA256) to
+            protect your transcripts, briefs, and client portals. No online
+            service can guarantee absolute security, so please keep your account
+            credentials, recovery key, and share links protected.
           </p>
         </section>
 

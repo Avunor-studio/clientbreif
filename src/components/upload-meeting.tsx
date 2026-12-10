@@ -4,11 +4,12 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { Upload as TusUpload } from "tus-js-client";
-import { Upload, ArrowLeft, FileAudio, KeyRound, Pause, ShieldCheck } from "lucide-react";
+import { Upload, ArrowLeft, FileAudio, KeyRound, Pause, ShieldCheck, Sparkles } from "lucide-react";
 import { Button } from "./ui/button";
+import { PaywallModal } from "./paywall-modal";
 import type { Bootstrap } from "./workspace";
 import { useVault } from "./vault-context";
-import { api } from "@/lib/browser-api";
+import { api, ApiError } from "@/lib/browser-api";
 import { validateUpload, type Meeting } from "@/lib/model";
 import { tusAuthorization } from "@/lib/upload-auth";
 function duration(file: File): Promise<number> {
@@ -36,7 +37,13 @@ function duration(file: File): Promise<number> {
     };
   });
 }
-export function UploadMeeting({ data }: { data: Bootstrap }) {
+export function UploadMeeting({
+  data,
+  refresh,
+}: {
+  data: Bootstrap;
+  refresh?: () => Promise<void>;
+}) {
   const router = useRouter();
   const { getToken } = useAuth();
   const {
@@ -45,6 +52,7 @@ export function UploadMeeting({ data }: { data: Bootstrap }) {
     vault,
     openUnlockModal,
   } = useVault();
+  const [paywallOpen, setPaywallOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState("");
   const [progress, setProgress] = useState(0);
@@ -122,6 +130,9 @@ export function UploadMeeting({ data }: { data: Bootstrap }) {
       // Client-side navigation preserves the in-memory Vault DEK so auto-sealing runs seamlessly.
       router.push(`/app/meetings/${m.id}`);
     } catch (e) {
+      if (e instanceof ApiError && e.status === 402) {
+        setPaywallOpen(true);
+      }
       setError((e as Error).message);
       setBusy(false);
       setStage(
@@ -153,11 +164,18 @@ export function UploadMeeting({ data }: { data: Bootstrap }) {
           Choose a client project and bring its audio or video recording.
         </p>
       </div>
-      <div className="notice">
-        {data.allowance.remainingSeconds > 0
-          ? `Available recording time: ${Math.floor(data.allowance.remainingSeconds / 60)} min ${data.allowance.remainingSeconds % 60} sec.`
-          : "Your workspace has no recording time available."}{" "}
-        <Link href="/app/settings">View workspace plan</Link>
+      <div className="notice row between" style={{ gap: 10, flexWrap: "wrap" }}>
+        <span>
+          {data.allowance.remainingSeconds > 0
+            ? `Available recording time: ${Math.floor(data.allowance.remainingSeconds / 60)} min ${data.allowance.remainingSeconds % 60} sec.`
+            : "Your workspace has no recording time available right now."}{" "}
+          <Link href="/app/settings">View workspace plan</Link>
+        </span>
+        {data.allowance.remainingSeconds === 0 && (
+          <Button type="button" size="sm" onClick={() => setPaywallOpen(true)}>
+            <Sparkles size={14} /> Upgrade to Pro
+          </Button>
+        )}
       </div>
       <form className="card stack" onSubmit={(e) => void submit(e)}>
         <div className="form-grid">
@@ -341,6 +359,23 @@ export function UploadMeeting({ data }: { data: Bootstrap }) {
           )}
         </div>
       </form>
+      <PaywallModal
+        open={paywallOpen}
+        trigger={
+          Date.parse(data.allowance.endsAt) <= Date.now()
+            ? "trial_expired"
+            : "limit_reached"
+        }
+        orgId={data.orgId}
+        isAdmin={data.isAdmin}
+        allowance={data.allowance}
+        billing={data.billing}
+        meetingsCount={data.meetings.length}
+        onClose={() => setPaywallOpen(false)}
+        onUpgraded={async () => {
+          if (refresh) await refresh();
+        }}
+      />
     </div>
   );
 }

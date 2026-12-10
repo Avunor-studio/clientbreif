@@ -16,6 +16,11 @@ import { languageModeSchema, outputLanguageSchema, languageLabel } from "@/lib/l
 import { sectionCommentsSchema, type SectionComment } from "@/lib/review-model";
 import { renderBriefPdf } from "@/lib/pdf-export";
 import { captureServerEvent } from "@/lib/posthog-server";
+import {
+  fetchRevenueCatSubscription,
+  getBillingPublicConfig,
+  isRevenueCatServerSyncConfigured,
+} from "@/lib/revenuecat-server";
 import { ephemeralGenerateOutputs } from "@/lib/processing";
 import {
   encryptedTranscriptRequestSchema,
@@ -348,6 +353,62 @@ async function handle(
     const ctx = await context(false, { processing: startsProcessing(method, path) });
     const db = ctx.db;
     const organization_id = ctx.orgId;
+    if (method === "GET" && path.join("/") === "billing/status") {
+      const allowance = checked(
+        await adminDb().rpc("recording_allowance", { p_org: organization_id }),
+      );
+      return ok({
+        allowance,
+        billing: getBillingPublicConfig(organization_id),
+      });
+    }
+    if (method === "POST" && path.join("/") === "billing/sync") {
+      if (!isRevenueCatServerSyncConfigured()) {
+        throw new HttpError(
+          503,
+          "Setup required: configure REVENUECAT_API_KEY and REVENUECAT_PROJECT_ID to verify subscriptions.",
+        );
+      }
+      const verified = await fetchRevenueCatSubscription(organization_id);
+      const allowance = checked(
+        await adminDb().rpc("sync_workspace_subscription", {
+          p_org: organization_id,
+          p_active: verified.active,
+          p_status: verified.status,
+          p_term_start: verified.termStart,
+          p_term_end: verified.termEnd,
+          p_entitlement_id: verified.entitlementId,
+          p_product_id: verified.productId,
+          p_management_url: verified.managementUrl,
+          p_event_id: null,
+          p_event_type: "manual_sync",
+        }),
+      );
+      await logSecurityAudit(
+        organization_id,
+        ctx.userId,
+        "subscription_synced",
+        "billing",
+        organization_id,
+        {
+          source: "client_sync",
+          active: verified.active,
+          status: verified.status,
+        },
+      );
+      captureServerEvent({
+        distinctId: ctx.userId,
+        event: "workspace_subscription_updated",
+        organizationId: organization_id,
+        properties: {
+          source: "client_sync",
+          active: verified.active,
+          status: verified.status,
+          product_id: verified.productId,
+        },
+      });
+      return ok({ allowance, subscription: verified });
+    }
     if (method === "POST" && path.join("/") === "billing/request-pilot") {
       if (!ctx.isAdmin) throw new HttpError(403, "Ask a workspace admin to request pilot access.");
       checked(await adminDb().rpc("request_pilot_access", { p_org: organization_id }));
@@ -433,6 +494,7 @@ async function handle(
         : (vaultRes.data as WorkspaceVaultMeta | null);
       return ok({
         allowance,
+        billing: getBillingPublicConfig(organization_id),
         clients,
         projects,
         meetings,

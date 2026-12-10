@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ArrowUpRight, Check, ChevronDown } from "lucide-react";
 import { MarketingLayout } from "@/components/marketing";
 import { CheckoutComingSoon, WorkspacePlan } from "@/components/workspace-plan";
+import { isRevenueCatCheckoutAvailable } from "@/lib/revenuecat-config";
 import { publicMetadata } from "@/lib/seo";
 
 const title = "ClientBrief Pricing — Free 14-Day Trial & US$29/mo Agency Workspace";
@@ -42,15 +43,7 @@ const pricingFaqs = [
 ] as const;
 
 export default function PricingPage() {
-  const checkoutEnabled = Boolean(
-    process.env.REVENUECAT_PROJECT_ID &&
-      process.env.REVENUECAT_PRODUCT_ID &&
-      process.env.REVENUECAT_API_KEY &&
-      /^https:\/\/pay\.rev\.cat\/[A-Za-z0-9_-]+\/?$/.test(
-        process.env.REVENUECAT_PURCHASE_LINK ?? "",
-      ) &&
-      (process.env.REVENUECAT_ENVIRONMENT ?? "production") === "production",
-  );
+  const checkoutEnabled = isRevenueCatCheckoutAvailable();
 
   return (
     <MarketingLayout

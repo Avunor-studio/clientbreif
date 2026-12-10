@@ -71,7 +71,7 @@ export default function TermsPage() {
         </section>
 
         <section>
-          <h2>4. Free Trial &amp; Subscriptions</h2>
+          <h2>4. Free Trial, Subscriptions &amp; Billing</h2>
           <p>
             New workspaces include a one-time 14-day free trial with 60 shared
             recording minutes. Paid Agency Workspace plans are billed monthly
@@ -84,10 +84,33 @@ export default function TermsPage() {
             remain accessible after a trial or subscription ends, while new
             recording uploads require an active plan.
           </p>
+          <p>
+            Our order process is conducted by our online reseller{" "}
+            <strong>Paddle.com</strong>. Paddle.com is the Merchant of Record
+            for all our orders. Paddle handles payment processing, invoicing,
+            applicable sales tax/VAT/GST, billing support inquiries, and returns
+            in accordance with Paddle&rsquo;s Buyer Terms.
+          </p>
         </section>
 
         <section>
-          <h2>5. Acceptable Use</h2>
+          <h2>5. Refund Policy</h2>
+          <p>
+            Every workspace begins with a free 14-day trial so your team can
+            evaluate ClientBrief before subscribing. If you are charged for a
+            paid subscription and are not satisfied, you may request a full
+            refund within <strong>14 days</strong> of the initial purchase or
+            renewal date by contacting Paddle or emailing{" "}
+            <a className="text-link" href="mailto:avunorstudio@gmail.com">
+              avunorstudio@gmail.com
+            </a>{" "}
+            with your workspace details and receipt number. Refunds are
+            processed by Paddle back to the original payment method.
+          </p>
+        </section>
+
+        <section>
+          <h2>6. Acceptable Use</h2>
           <p>
             You agree not to misuse ClientBrief, attempt unauthorized access to
             other workspaces or infrastructure, upload unlawful or malicious
@@ -96,7 +119,7 @@ export default function TermsPage() {
         </section>
 
         <section>
-          <h2>6. AI-Generated Outputs</h2>
+          <h2>7. AI-Generated Outputs</h2>
           <p>
             Transcripts and generated project briefs are designed to assist your
             team and require human review before sharing with clients. You are
@@ -106,7 +129,7 @@ export default function TermsPage() {
         </section>
 
         <section>
-          <h2>7. Disclaimers &amp; Limitation of Liability</h2>
+          <h2>8. Disclaimers &amp; Limitation of Liability</h2>
           <p>
             ClientBrief is provided on an &ldquo;as is&rdquo; and &ldquo;as
             available&rdquo; basis without warranties of any kind. To the
@@ -118,11 +141,16 @@ export default function TermsPage() {
         </section>
 
         <section>
-          <h2>8. Changes to These Terms</h2>
+          <h2>9. Changes to These Terms &amp; Contact</h2>
           <p>
             We may update these terms from time to time and will update the
             effective date above. Continued use of ClientBrief after changes
-            take effect constitutes acceptance of the revised terms.
+            take effect constitutes acceptance of the revised terms. For
+            questions or support, contact Avunor Studio at{" "}
+            <a className="text-link" href="mailto:avunorstudio@gmail.com">
+              avunorstudio@gmail.com
+            </a>
+            .
           </p>
         </section>
       </article>

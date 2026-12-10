@@ -27,9 +27,11 @@ import {
   X,
 } from "lucide-react";
 import { Brand } from "./brand";
-import { CheckoutComingSoon, WorkspacePlan } from "./workspace-plan";
+import { BillingPaywallCard, TrialUpgradeBanner } from "./billing-paywall-card";
+import type { WorkspaceAllowance } from "./paywall-modal";
 import { Button } from "./ui/button";
 import { api } from "@/lib/browser-api";
+import type { BillingPublicConfig } from "@/lib/revenuecat-config";
 import type { Meeting } from "@/lib/model";
 import { UploadMeeting } from "./upload-meeting";
 import { MeetingEditor } from "./meeting-editor";
@@ -82,15 +84,8 @@ export type ReviewLink = {
   review_responses: Response[];
 };
 export type Bootstrap = {
-  allowance: {
-    plan: "trial" | "pilot";
-    endsAt: string;
-    limitSeconds: number;
-    usedSeconds: number;
-    reservedSeconds: number;
-    remainingSeconds: number;
-    requested: boolean;
-  };
+  allowance: WorkspaceAllowance;
+  billing?: BillingPublicConfig;
   clients: Client[];
   projects: Project[];
   meetings: Meeting[];
@@ -297,13 +292,13 @@ export function Workspace({ children }: { children: React.ReactNode }) {
                 </div>
               )}
               {section === "dashboard" ? (
-                <Dashboard data={data} />
+                <Dashboard data={data} refresh={refresh} />
               ) : section === "projects" && path[1] ? (
                 <ProjectWorkspace key={path[1]} id={path[1]} />
               ) : section === "projects" ? (
                 <Projects data={data} refresh={refresh} />
               ) : section === "new" ? (
-                <UploadMeeting data={data} />
+                <UploadMeeting data={data} refresh={refresh} />
               ) : section === "meetings" && path[1] ? (
                 <MeetingEditor
                   key={path[1]}
@@ -386,7 +381,13 @@ function latestVersions(data: Bootstrap) {
   });
   return result;
 }
-function Dashboard({ data }: { data: Bootstrap }) {
+function Dashboard({
+  data,
+  refresh,
+}: {
+  data: Bootstrap;
+  refresh: () => Promise<void>;
+}) {
   const latest = latestVersions(data);
   const versions = new Set(latest.values());
   const pending = data.links.filter(
@@ -401,6 +402,14 @@ function Dashboard({ data }: { data: Bootstrap }) {
       <PageTitle
         title="Your agency, at a glance."
         subtitle="The conversations, briefs, and client decisions moving your work forward."
+      />
+      <TrialUpgradeBanner
+        orgId={data.orgId}
+        isAdmin={data.isAdmin}
+        allowance={data.allowance}
+        billing={data.billing}
+        meetingsCount={data.meetings.length}
+        refresh={refresh}
       />
       <div className="stats">
         {[
@@ -950,9 +959,14 @@ function Settings({
         <h1>Workspace settings</h1>
         <p className="muted">Your agency, your people, your data.</p>
       </div>
-      <WorkspacePlan className="card">
-        <CheckoutComingSoon />
-      </WorkspacePlan>
+      <BillingPaywallCard
+        orgId={data.orgId}
+        isAdmin={data.isAdmin}
+        allowance={data.allowance}
+        billing={data.billing}
+        meetingsCount={data.meetings.length}
+        refresh={refresh}
+      />
       <SecurityVaultCard isAdmin={data.isAdmin} refresh={refresh} />
       <PortalBrandingCard
         key={`${data.orgId}:${data.branding?.display_name || ""}:${data.branding?.accent_color || ""}:${data.branding?.logo_url || ""}:${data.branding?.footer_note || ""}`}
