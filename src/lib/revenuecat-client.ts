@@ -43,11 +43,13 @@ export async function launchRevenueCatPaywall({
   htmlTarget,
   customerEmail,
   offeringId,
+  discountCode,
 }: {
   orgId: string;
   htmlTarget?: HTMLElement;
   customerEmail?: string;
   offeringId?: string | null;
+  discountCode?: string;
 }): Promise<PaywallLaunchResult> {
   const { ErrorCode, PurchasesError } = await import("@revenuecat/purchases-js");
   const purchases = await getRevenueCatInstance(orgId);
@@ -64,11 +66,14 @@ export async function launchRevenueCatPaywall({
     );
   }
 
+  const normalizedDiscountCode = discountCode?.trim() || undefined;
+
   try {
     const result = await purchases.presentPaywall({
       offering: selectedOffering,
       ...(htmlTarget ? { htmlTarget } : {}),
       ...(customerEmail ? { customerEmail } : {}),
+      ...(normalizedDiscountCode ? { discountCode: normalizedDiscountCode } : {}),
       showDiscountCodeField: true,
       metadata: {
         organization_id: orgId,
@@ -98,17 +103,21 @@ export async function purchaseRevenueCatPackage({
   orgId,
   rcPackage,
   customerEmail,
+  discountCode,
 }: {
   orgId: string;
   rcPackage: Package;
   customerEmail?: string;
+  discountCode?: string;
 }): Promise<{ status: "purchased"; customerInfo: CustomerInfo } | { status: "cancelled" }> {
   const { ErrorCode, PurchasesError } = await import("@revenuecat/purchases-js");
   const purchases = await getRevenueCatInstance(orgId);
+  const normalizedDiscountCode = discountCode?.trim() || undefined;
   try {
     const result = await purchases.purchase({
       rcPackage,
       ...(customerEmail ? { customerEmail } : {}),
+      ...(normalizedDiscountCode ? { discountCode: normalizedDiscountCode } : {}),
       showDiscountCodeField: true,
       metadata: {
         organization_id: orgId,

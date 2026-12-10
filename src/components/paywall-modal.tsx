@@ -106,6 +106,7 @@ export function PaywallModal({
   const [notice, setNotice] = useState("");
   const [fallbackPackages, setFallbackPackages] = useState<Package[]>([]);
   const [awaitingHostedReturn, setAwaitingHostedReturn] = useState(false);
+  const [discountCode, setDiscountCode] = useState("");
   const trackedOpen = useRef(false);
 
   useEffect(() => {
@@ -115,6 +116,7 @@ export function PaywallModal({
       setNotice("");
       setFallbackPackages([]);
       setAwaitingHostedReturn(false);
+      setDiscountCode("");
       return;
     }
     if (!trackedOpen.current) {
@@ -175,6 +177,7 @@ export function PaywallModal({
           orgId,
           customerEmail: email,
           offeringId: billing?.offeringId,
+          discountCode: discountCode.trim() || undefined,
         });
         if (result.status === "purchased") {
           await syncServerSubscription();
@@ -214,6 +217,7 @@ export function PaywallModal({
         orgId,
         rcPackage: pkg,
         customerEmail: email,
+        discountCode: discountCode.trim() || undefined,
       });
       if (result.status === "purchased") {
         setFallbackPackages([]);
@@ -281,6 +285,23 @@ export function PaywallModal({
             ))}
           </ul>
         </div>
+
+        {isAdmin && webSdkEnabled && (
+          <label className="label" style={{ gap: 6 }}>
+            <span className="small muted">Promo or discount code (optional)</span>
+            <input
+              className="input"
+              type="text"
+              maxLength={32}
+              autoComplete="off"
+              spellCheck={false}
+              value={discountCode}
+              disabled={busy || syncing}
+              onChange={(e) => setDiscountCode(e.target.value.toUpperCase())}
+              placeholder="Enter discount code before opening checkout"
+            />
+          </label>
+        )}
 
         {fallbackPackages.length > 0 && (
           <div className="stack" style={{ gap: 8 }}>
