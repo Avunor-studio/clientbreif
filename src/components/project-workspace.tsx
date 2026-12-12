@@ -38,7 +38,7 @@ function useUnsaved(dirty: boolean) {
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     const click = (e: MouseEvent) => {
       const link = (e.target as Element).closest("a");
-      if (link?.getAttribute("href")?.startsWith("/") && link.target !== "_blank" && !window.confirm("Discard unsaved review notes?")) e.preventDefault();
+      if (link?.getAttribute("href")?.startsWith("/") && !link.hasAttribute("download") && link.target !== "_blank" && !window.confirm("Discard unsaved review notes?")) e.preventDefault();
     };
     window.addEventListener("beforeunload", warn); document.addEventListener("click", click, true);
     return () => { window.removeEventListener("beforeunload", warn); document.removeEventListener("click", click, true); };

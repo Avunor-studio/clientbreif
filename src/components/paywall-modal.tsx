@@ -107,6 +107,10 @@ export function PaywallModal({
   const [fallbackPackages, setFallbackPackages] = useState<Package[]>([]);
   const [awaitingHostedReturn, setAwaitingHostedReturn] = useState(false);
   const [discountCode, setDiscountCode] = useState("");
+  const modalRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const trackedOpen = useRef(false);
 
   useEffect(() => {
@@ -117,17 +121,31 @@ export function PaywallModal({
       setFallbackPackages([]);
       setAwaitingHostedReturn(false);
       setDiscountCode("");
+      previousFocusRef.current?.focus();
+      previousFocusRef.current = null;
       return;
     }
-    if (!trackedOpen.current) {
-      trackedOpen.current = true;
-      captureClientEvent("paywall_viewed", {
-        trigger,
-        plan: allowance.plan,
-        remaining_seconds: allowance.remainingSeconds,
-        meetings_count: meetingsCount,
-      });
-    }
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
+    modalRef.current?.focus();
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onCloseRef.current();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || trackedOpen.current) return;
+    trackedOpen.current = true;
+    captureClientEvent("paywall_viewed", {
+      trigger,
+      plan: allowance.plan,
+      remaining_seconds: allowance.remainingSeconds,
+      meetings_count: meetingsCount,
+    });
   }, [open, trigger, allowance.plan, allowance.remainingSeconds, meetingsCount]);
 
   if (!open) return null;
@@ -236,8 +254,15 @@ export function PaywallModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="paywall-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="vault-modal paywall-modal card stack">
+      <div
+        ref={modalRef}
+        tabIndex={-1}
+        className="vault-modal paywall-modal card stack"
+      >
         <div className="row between" style={{ alignItems: "flex-start", gap: 12 }}>
           <div className="stack" style={{ gap: 6 }}>
             <span className="eyebrow">{copy.eyebrow}</span>

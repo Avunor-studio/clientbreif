@@ -1,6 +1,8 @@
 import type { MetadataRoute } from "next";
 import { getSiteConfig, publicPaths, SITE_LAST_UPDATED } from "@/lib/seo";
 
+export const dynamic = "force-dynamic";
+
 const sitemapMeta: Record<
   (typeof publicPaths)[number],
   {

@@ -74,18 +74,26 @@ export function sanitizeAnalyticsUrl(rawUrl: string): string {
     }
     return parsed.toString();
   } catch {
-    const withoutQueryToken = rawUrl
-      .replace(/([?&])(token|k)=[^&#]*&?/gi, "$1")
-      .replace(/[?&](?=#|$)/, "");
-    const lower = withoutQueryToken.toLowerCase();
+    const hashIndex = rawUrl.indexOf("#");
+    const beforeHash = hashIndex >= 0 ? rawUrl.slice(0, hashIndex) : rawUrl;
+    const hash = hashIndex >= 0 ? rawUrl.slice(hashIndex) : "";
+    const queryIndex = beforeHash.indexOf("?");
+    const path = queryIndex >= 0 ? beforeHash.slice(0, queryIndex) : beforeHash;
+    const query = queryIndex >= 0 ? beforeHash.slice(queryIndex + 1) : "";
+    const keptParams = query
+      ? query
+          .split("&")
+          .filter((part) => part && !/^(token|k)=/i.test(part))
+      : [];
+    const cleanBase = keptParams.length ? `${path}?${keptParams.join("&")}` : path;
+    const lowerHash = hash.toLowerCase();
     if (
-      isPortalPath(withoutQueryToken.split(/[?#]/)[0] || "") ||
-      lower.includes("token=") ||
-      lower.includes("#k=") ||
-      lower.includes("&k=")
+      isPortalPath(path) ||
+      lowerHash.includes("token=") ||
+      lowerHash.includes("k=")
     ) {
-      return withoutQueryToken.replace(/#.*$/, "");
+      return cleanBase;
     }
-    return withoutQueryToken;
+    return `${cleanBase}${hash}`;
   }
 }

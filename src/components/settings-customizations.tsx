@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Palette, Plus, Trash2, FileText } from "lucide-react";
 import { Button } from "./ui/button";
 import { PortalBrand, portalBrandStyle } from "./portal-brand";
@@ -123,8 +123,8 @@ export function PortalBrandingCard({
             </label>
           </div>
           <div className="form-grid">
-            <label className="label">
-              Accent color
+            <div className="label">
+              <label htmlFor="portal-accent-hex">Accent color</label>
               <div className="row" style={{ gap: 8 }}>
                 <input
                   type="color"
@@ -134,14 +134,16 @@ export function PortalBrandingCard({
                   style={{ width: 44, height: 38, padding: 2, border: "1px solid var(--border)", borderRadius: 4, background: "#fff" }}
                 />
                 <input
+                  id="portal-accent-hex"
                   className="input"
+                  aria-label="Accent hex color"
                   maxLength={7}
                   value={accentColor}
                   onChange={(e) => setAccentColor(e.target.value)}
                   placeholder="#111111"
                 />
               </div>
-            </label>
+            </div>
             <label className="label">
               Portal &amp; PDF footer note
               <input
@@ -162,13 +164,35 @@ export function PortalBrandingCard({
   );
 }
 
-const emptyDraft = (): TemplateInput => ({
+type DraftSection = BriefSectionDef & { _uid: string; _lockedKey?: boolean };
+type DraftQuestion = IntakeQuestionDef & { _uid: string; _lockedKey?: boolean };
+type DraftTemplate = Omit<TemplateInput, "brief_sections" | "intake_questions"> & {
+  brief_sections: DraftSection[];
+  intake_questions: DraftQuestion[];
+};
+
+const emptyDraft = (): DraftTemplate => ({
   name: "",
   description: "",
   brief_sections: [],
   intake_questions: [],
   is_default: false,
 });
+
+function uniqueTemplateKey(
+  baseLabel: string,
+  fallbackPrefix: string,
+  usedKeys: Set<string>,
+): string {
+  const base = toTemplateKey(baseLabel, fallbackPrefix);
+  if (!usedKeys.has(base)) return base;
+  for (let n = 2; n < 100; n++) {
+    const suffix = `_${n}`;
+    const candidate = `${base.slice(0, 40 - suffix.length)}${suffix}`;
+    if (!usedKeys.has(candidate)) return candidate;
+  }
+  return base;
+}
 
 export function WorkspaceTemplatesCard({
   templates,
@@ -179,8 +203,10 @@ export function WorkspaceTemplatesCard({
   isAdmin: boolean;
   refresh: () => Promise<void>;
 }) {
+  const uidCounter = useRef(0);
+  const nextUid = () => `tpl_${++uidCounter.current}`;
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [draft, setDraft] = useState<TemplateInput>(emptyDraft);
+  const [draft, setDraft] = useState<DraftTemplate>(emptyDraft);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -190,8 +216,8 @@ export function WorkspaceTemplatesCard({
     setDraft({
       name: t.name,
       description: t.description,
-      brief_sections: t.brief_sections,
-      intake_questions: t.intake_questions,
+      brief_sections: t.brief_sections.map((s) => ({ ...s, _uid: nextUid(), _lockedKey: true })),
+      intake_questions: t.intake_questions.map((q) => ({ ...q, _uid: nextUid(), _lockedKey: true })),
       is_default: t.is_default,
     });
     setError("");
@@ -200,33 +226,43 @@ export function WorkspaceTemplatesCard({
 
   function applyPreset(preset: TemplateInput) {
     setEditingId(null);
-    setDraft(structuredClone(preset));
+    setDraft({
+      ...structuredClone(preset),
+      brief_sections: preset.brief_sections.map((s) => ({ ...s, _uid: nextUid() })),
+      intake_questions: preset.intake_questions.map((q) => ({ ...q, _uid: nextUid() })),
+    });
     setError("");
     setNotice(`Loaded "${preset.name}" starter. Review and save to add it.`);
   }
 
   function addSection() {
     if (draft.brief_sections.length >= 6) return;
-    const index = draft.brief_sections.length + 1;
-    setDraft((prev) => ({
-      ...prev,
-      brief_sections: [
-        ...prev.brief_sections,
-        { key: `section_${index}`, label: "", guidance: "" },
-      ],
-    }));
+    setDraft((prev) => {
+      const used = new Set(prev.brief_sections.map((s) => s.key));
+      const key = uniqueTemplateKey("", `section_${prev.brief_sections.length + 1}`, used);
+      return {
+        ...prev,
+        brief_sections: [
+          ...prev.brief_sections,
+          { _uid: nextUid(), key, label: "", guidance: "" },
+        ],
+      };
+    });
   }
 
   function addQuestion() {
     if (draft.intake_questions.length >= 8) return;
-    const index = draft.intake_questions.length + 1;
-    setDraft((prev) => ({
-      ...prev,
-      intake_questions: [
-        ...prev.intake_questions,
-        { key: `question_${index}`, label: "", hint: "", required: false },
-      ],
-    }));
+    setDraft((prev) => {
+      const used = new Set(prev.intake_questions.map((q) => q.key));
+      const key = uniqueTemplateKey("", `question_${prev.intake_questions.length + 1}`, used);
+      return {
+        ...prev,
+        intake_questions: [
+          ...prev.intake_questions,
+          { _uid: nextUid(), key, label: "", hint: "", required: false },
+        ],
+      };
+    });
   }
 
   async function save(e: React.FormEvent) {
@@ -235,14 +271,24 @@ export function WorkspaceTemplatesCard({
     setError("");
     setNotice("");
     try {
-      const normalizedSections: BriefSectionDef[] = draft.brief_sections.map((s, i) => ({
-        ...s,
-        key: s.key || toTemplateKey(s.label, `section_${i + 1}`),
-      }));
-      const normalizedQuestions: IntakeQuestionDef[] = draft.intake_questions.map((q, i) => ({
-        ...q,
-        key: q.key || toTemplateKey(q.label, `question_${i + 1}`),
-      }));
+      const usedSectionKeys = new Set<string>();
+      const normalizedSections: BriefSectionDef[] = draft.brief_sections.map((s, i) => {
+        const { _uid: _, _lockedKey: __, ...rest } = s;
+        const key = s._lockedKey && !usedSectionKeys.has(s.key)
+          ? s.key
+          : uniqueTemplateKey(s.key || s.label, `section_${i + 1}`, usedSectionKeys);
+        usedSectionKeys.add(key);
+        return { ...rest, key };
+      });
+      const usedQuestionKeys = new Set<string>();
+      const normalizedQuestions: IntakeQuestionDef[] = draft.intake_questions.map((q, i) => {
+        const { _uid: _, _lockedKey: __, ...rest } = q;
+        const key = q._lockedKey && !usedQuestionKeys.has(q.key)
+          ? q.key
+          : uniqueTemplateKey(q.key || q.label, `question_${i + 1}`, usedQuestionKeys);
+        usedQuestionKeys.add(key);
+        return { ...rest, key };
+      });
       const payload = {
         ...draft,
         brief_sections: normalizedSections,
@@ -398,7 +444,7 @@ export function WorkspaceTemplatesCard({
               </Button>
             </div>
             {draft.brief_sections.map((section, idx) => (
-              <div className="card stack" style={{ gap: 10, padding: 14 }} key={idx}>
+              <div className="card stack" style={{ gap: 10, padding: 14 }} key={section._uid}>
                 <div className="form-grid">
                   <label className="label">
                     Section title
@@ -409,14 +455,25 @@ export function WorkspaceTemplatesCard({
                       value={section.label}
                       onChange={(e) => {
                         const label = e.target.value;
-                        setDraft((p) => ({
-                          ...p,
-                          brief_sections: p.brief_sections.map((s, i) =>
-                            i === idx
-                              ? { ...s, label, key: editingId ? s.key : toTemplateKey(label, `section_${idx + 1}`) }
-                              : s,
-                          ),
-                        }));
+                        setDraft((p) => {
+                          const others = new Set(
+                            p.brief_sections.filter((s) => s._uid !== section._uid).map((s) => s.key),
+                          );
+                          return {
+                            ...p,
+                            brief_sections: p.brief_sections.map((s) =>
+                              s._uid === section._uid
+                                ? {
+                                    ...s,
+                                    label,
+                                    key: s._lockedKey
+                                      ? s.key
+                                      : uniqueTemplateKey(label, `section_${idx + 1}`, others),
+                                  }
+                                : s,
+                            ),
+                          };
+                        });
                       }}
                       placeholder="e.g. Technical stack & integrations"
                     />
@@ -467,7 +524,7 @@ export function WorkspaceTemplatesCard({
               </Button>
             </div>
             {draft.intake_questions.map((question, idx) => (
-              <div className="card stack" style={{ gap: 10, padding: 14 }} key={idx}>
+              <div className="card stack" style={{ gap: 10, padding: 14 }} key={question._uid}>
                 <div className="form-grid">
                   <label className="label">
                     Question label
@@ -478,14 +535,25 @@ export function WorkspaceTemplatesCard({
                       value={question.label}
                       onChange={(e) => {
                         const label = e.target.value;
-                        setDraft((p) => ({
-                          ...p,
-                          intake_questions: p.intake_questions.map((q, i) =>
-                            i === idx
-                              ? { ...q, label, key: editingId ? q.key : toTemplateKey(label, `question_${idx + 1}`) }
-                              : q,
-                          ),
-                        }));
+                        setDraft((p) => {
+                          const others = new Set(
+                            p.intake_questions.filter((q) => q._uid !== question._uid).map((q) => q.key),
+                          );
+                          return {
+                            ...p,
+                            intake_questions: p.intake_questions.map((q) =>
+                              q._uid === question._uid
+                                ? {
+                                    ...q,
+                                    label,
+                                    key: q._lockedKey
+                                      ? q.key
+                                      : uniqueTemplateKey(label, `question_${idx + 1}`, others),
+                                  }
+                                : q,
+                            ),
+                          };
+                        });
                       }}
                       placeholder="e.g. Required integrations"
                     />

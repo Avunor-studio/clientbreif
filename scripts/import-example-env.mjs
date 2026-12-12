@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 const allowed = new Set([
   "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
   "CLERK_SECRET_KEY",
@@ -12,13 +12,28 @@ const allowed = new Set([
   "AI_GATEWAY_API_KEY",
   "AI_GATEWAY_MODEL",
   "APP_URL",
+  "TRUSTED_PROXY_IP_HEADER",
+  "SITE_URL",
+  "SITE_INDEXABLE",
   "NEXT_PUBLIC_CLERK_SIGN_IN_URL",
   "NEXT_PUBLIC_CLERK_SIGN_UP_URL",
   "NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL",
   "NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL",
+  "NEXT_PUBLIC_CLERK_SIGN_IN_FORCE_REDIRECT_URL",
+  "NEXT_PUBLIC_CLERK_SIGN_UP_FORCE_REDIRECT_URL",
+  "NEXT_PUBLIC_POSTHOG_KEY",
+  "NEXT_PUBLIC_POSTHOG_HOST",
+  "NEXT_PUBLIC_REVENUECAT_WEB_API_KEY",
+  "NEXT_PUBLIC_REVENUECAT_ENTITLEMENT_ID",
+  "NEXT_PUBLIC_REVENUECAT_OFFERING_ID",
+  "REVENUECAT_PROJECT_ID",
+  "REVENUECAT_API_KEY",
+  "REVENUECAT_WEBHOOK_SECRET",
+  "REVENUECAT_PURCHASE_LINK",
+  "REVENUECAT_ENVIRONMENT",
 ]);
 const example = readFileSync(".env.example", "utf8");
-let local = readFileSync(".env.local", "utf8");
+let local = existsSync(".env.local") ? readFileSync(".env.local", "utf8") : "";
 const moved = [];
 for (const line of example.split(/\r?\n/)) {
   const m = line.match(/^([A-Z_0-9]+)=(.*)$/);
@@ -28,7 +43,7 @@ for (const line of example.split(/\r?\n/)) {
   const pattern = new RegExp(`^${name}=.*$`, "m");
   local = pattern.test(local)
     ? local.replace(pattern, () => `${name}=${raw}`)
-    : `${local}\n${name}=${raw}\n`;
+    : `${local}${local && !local.endsWith("\n") ? "\n" : ""}${name}=${raw}\n`;
   moved.push(name);
 }
 writeFileSync(".env.local", local);
@@ -39,7 +54,8 @@ writeFileSync(
     .map((line) => {
       const m = line.match(/^([A-Z_0-9]+)=(.*)$/);
       return m &&
-        (/KEY/.test(m[1]) || ["NEXT_PUBLIC_SUPABASE_URL"].includes(m[1]))
+        (/KEY|SECRET/.test(m[1]) ||
+          ["NEXT_PUBLIC_SUPABASE_URL", "REVENUECAT_PROJECT_ID", "REVENUECAT_PURCHASE_LINK"].includes(m[1]))
         ? `${m[1]}=`
         : line;
     })

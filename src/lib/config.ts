@@ -20,9 +20,16 @@ export function generationApiKeyName() {
 }
 export function missingConfig(includeProcessing = true) {
   const required: string[] = [...workspaceEnv];
-  if (includeProcessing)
-    required.push("ASSEMBLYAI_API_KEY", generationApiKeyName());
-  return required.filter((k) => !process.env[k]);
+  const invalid: string[] = [];
+  if (includeProcessing) {
+    required.push("ASSEMBLYAI_API_KEY");
+    try {
+      required.push(generationApiKeyName());
+    } catch {
+      invalid.push("AI_PROVIDER");
+    }
+  }
+  return [...required.filter((k) => !process.env[k]), ...invalid];
 }
 export function env(name: string) {
   const v = process.env[name];

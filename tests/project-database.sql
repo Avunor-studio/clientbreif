@@ -75,7 +75,7 @@ do $$ begin
  if exists(select 1 from public.scope_changes) then raise exception 'Deleted meeting scope still visible'; end if;
  if exists(select 1 from public.project_runs where kind='scope_check') then raise exception 'Deleted meeting runs still visible'; end if;
  if has_table_privilege('authenticated','public.intake_responses','INSERT') or has_table_privilege('authenticated','public.scope_changes','UPDATE') then raise exception 'Direct privileged writes exposed'; end if;
- if has_function_privilege('authenticated','public.submit_intake(text,text,text,jsonb)','EXECUTE') or has_function_privilege('authenticated','public.claim_project_run(text,uuid,text,uuid,uuid,uuid)','EXECUTE') or has_function_privilege('authenticated','public.review_scope_change(text,uuid,uuid,integer,text,text,text,text,text)','EXECUTE') then raise exception 'Privileged project RPC exposed'; end if;
+ if has_function_privilege('authenticated','public.submit_intake(text,text,text,jsonb,jsonb,text,text)','EXECUTE') or has_function_privilege('authenticated','public.claim_project_run(text,uuid,text,uuid,uuid,uuid)','EXECUTE') or has_function_privilege('authenticated','public.review_scope_change(text,uuid,uuid,integer,text,text,text,text,text)','EXECUTE') then raise exception 'Privileged project RPC exposed'; end if;
 end $$;
 select set_config('request.jwt.claims','{"sub":"feature_user_b","role":"authenticated","o":{"id":"org_feature_b","rol":"admin"}}',true);
 do $$ begin

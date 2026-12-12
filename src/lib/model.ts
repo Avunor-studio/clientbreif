@@ -7,12 +7,22 @@ export const evidenceSchema = z.object({
   segmentIds: z.array(idSchema).max(30),
   intakeRefs: z.array(intakeRefSchema).max(30).optional(),
 }).refine((item) => item.segmentIds.length > 0 || (item.intakeRefs?.length || 0) > 0, "Every extracted item needs a transcript or intake source.");
+function isValidIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const d = new Date(Date.UTC(year, month - 1, day));
+  return (
+    d.getUTCFullYear() === year &&
+    d.getUTCMonth() === month - 1 &&
+    d.getUTCDate() === day
+  );
+}
 export const taskSchema = evidenceSchema.safeExtend({
   id: idSchema,
   owner: z.string().max(200).nullable(),
   deadline: z
     .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .refine(isValidIsoDate, "Deadline must be a valid YYYY-MM-DD calendar date.")
     .nullable(),
   completed: z.boolean(),
 });
@@ -157,8 +167,9 @@ export function validateUpload(
   mime: string,
   duration: number,
 ) {
-  const ext = name.split(".").pop()?.toLowerCase() ?? "";
-  if (!mediaTypes[ext]?.includes(mime))
+  const dot = name.lastIndexOf(".");
+  const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+  if (!Object.hasOwn(mediaTypes, ext) || !mediaTypes[ext].includes(mime))
     throw new UploadValidationError("Choose an MP3, WAV, M4A, MP4, or WebM recording.");
   if (size <= 0 || size > MAX_BYTES)
     throw new UploadValidationError("Recordings must be between 1 byte and 250 MB.");

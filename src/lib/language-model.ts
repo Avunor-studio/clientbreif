@@ -9,6 +9,7 @@ export type OutputLanguage = z.infer<typeof outputLanguageSchema>;
 const LANGUAGE_LABELS: Record<string, string> = {
   en: "English",
   en_us: "English (US)",
+  en_gb: "English (UK)",
   en_uk: "English (UK)",
   en_au: "English (AU)",
   es: "Spanish",
@@ -38,7 +39,7 @@ const LANGUAGE_LABELS: Record<string, string> = {
 
 export function languageLabel(code: string | null | undefined): string {
   if (!code) return "English";
-  const normalized = code.trim().toLowerCase().replace("-", "_");
+  const normalized = code.trim().toLowerCase().replaceAll("-", "_");
   return (
     LANGUAGE_LABELS[normalized] ||
     LANGUAGE_LABELS[normalized.split("_")[0]] ||

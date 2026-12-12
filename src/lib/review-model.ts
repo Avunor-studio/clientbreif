@@ -8,6 +8,13 @@ export const sectionCommentSchema = z.object({
   comment: z.string().trim().min(1).max(1500),
 });
 
-export const sectionCommentsSchema = z.array(sectionCommentSchema).max(30).default([]);
+export const sectionCommentsSchema = z
+  .array(sectionCommentSchema)
+  .max(30)
+  .default([])
+  .refine(
+    (items) => new TextEncoder().encode(JSON.stringify(items)).byteLength <= 20_000,
+    "Section comments exceed the maximum allowed size.",
+  );
 
 export type SectionComment = z.infer<typeof sectionCommentSchema>;

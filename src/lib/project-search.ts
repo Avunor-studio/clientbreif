@@ -56,6 +56,17 @@ function scoreText(text: string, terms: string[], rawQuery: string): number {
   return score;
 }
 
+function latestVersionsByMeeting(versions: ProjectMemoryInput["versions"]) {
+  const sorted = [...versions].sort(
+    (a, b) => Date.parse(b.created_at || "") - Date.parse(a.created_at || ""),
+  );
+  const latest = new Map<string, ProjectMemoryInput["versions"][number]>();
+  for (const v of sorted) {
+    if (!latest.has(v.meeting_id)) latest.set(v.meeting_id, v);
+  }
+  return latest;
+}
+
 export function searchProjectMemory(
   query: string,
   data: Omit<ProjectMemoryInput, "projectName">,
@@ -87,10 +98,7 @@ export function searchProjectMemory(
   }
 
   // Index only the latest output version per meeting to avoid duplicate stale hits.
-  const latestByMeeting = new Map<string, ProjectMemoryInput["versions"][number]>();
-  for (const v of data.versions) {
-    if (!latestByMeeting.has(v.meeting_id)) latestByMeeting.set(v.meeting_id, v);
-  }
+  const latestByMeeting = latestVersionsByMeeting(data.versions);
 
   for (const v of latestByMeeting.values()) {
     if (!v.content || !v.content.brief) continue;
@@ -116,7 +124,7 @@ export function searchProjectMemory(
       ["deliverables", "Deliverables"],
       ["requirements", "Requirements"],
     ] as const) {
-      brief[field].forEach((item, index) => {
+      (brief[field] || []).forEach((item, index) => {
         const s = scoreText(item.text, searchTerms, trimmed);
         if (s > 0) {
           matches.push({
@@ -134,7 +142,7 @@ export function searchProjectMemory(
       });
     }
     for (const section of brief.customSections || []) {
-      section.items.forEach((item, index) => {
+      (section.items || []).forEach((item, index) => {
         const s = scoreText(item.text, searchTerms, trimmed);
         if (s > 0) {
           matches.push({
@@ -151,7 +159,22 @@ export function searchProjectMemory(
         }
       });
     }
-    v.content.decisions.forEach((decision, index) => {
+    (brief.openQuestions || []).forEach((questionText, index) => {
+      const s = scoreText(questionText, searchTerms, trimmed);
+      if (s > 0) {
+        matches.push({
+          kind: "brief",
+          id: `question:${v.id}:${index}`,
+          meetingId: v.meeting_id,
+          meetingTitle: mTitle,
+          versionId: v.id,
+          title: `${mTitle} · Open question`,
+          excerpt: questionText.slice(0, 280),
+          score: s,
+        });
+      }
+    });
+    (v.content.decisions || []).forEach((decision, index) => {
       const s = scoreText(decision.text, searchTerms, trimmed);
       if (s > 0) {
         matches.push({
@@ -167,7 +190,7 @@ export function searchProjectMemory(
         });
       }
     });
-    v.content.tasks.forEach((task) => {
+    (v.content.tasks || []).forEach((task) => {
       const s = scoreText(
         `${task.text} ${task.owner || ""} ${task.deadline || ""}`,
         searchTerms,
@@ -244,9 +267,21 @@ export async function askProjectMemory(
 ) {
   const hits = searchProjectMemory(question, data, 18);
   const hitSegmentIds = new Set(hits.map((h) => h.segmentId).filter(Boolean));
+  const meetingOrder = new Map(
+    [...data.meetings]
+      .sort((a, b) => Date.parse(b.created_at || "") - Date.parse(a.created_at || ""))
+      .map((m, idx) => [m.id, idx]),
+  );
+  const recentUnmatched = data.segments
+    .filter((s) => !hitSegmentIds.has(s.id) && s.encryption_version !== 1 && Boolean(s.text))
+    .sort((a, b) => {
+      const mDiff = (meetingOrder.get(a.meeting_id) ?? 9999) - (meetingOrder.get(b.meeting_id) ?? 9999);
+      return mDiff !== 0 ? mDiff : a.start_ms - b.start_ms;
+    })
+    .slice(0, 25);
   const latestSegments = data.segments
-    .filter((s) => hitSegmentIds.has(s.id))
-    .concat(data.segments.filter((s) => !hitSegmentIds.has(s.id)).slice(-25));
+    .filter((s) => hitSegmentIds.has(s.id) && s.encryption_version !== 1 && Boolean(s.text))
+    .concat(recentUnmatched);
 
   const seenSeg = new Set<string>();
   const evidenceSegments = latestSegments.filter((s) => {
@@ -255,10 +290,7 @@ export async function askProjectMemory(
     return true;
   }).slice(0, 40);
 
-  const latestByMeeting = new Map<string, ProjectMemoryInput["versions"][number]>();
-  for (const v of data.versions) {
-    if (!latestByMeeting.has(v.meeting_id)) latestByMeeting.set(v.meeting_id, v);
-  }
+  const latestByMeeting = latestVersionsByMeeting(data.versions);
   const meetingMap = new Map(data.meetings.map((m) => [m.id, m.title]));
 
   const contextPayload = {
@@ -284,6 +316,12 @@ export async function askProjectMemory(
         scope: (v.content.brief.scope || []).map((x) => x.text),
         deliverables: (v.content.brief.deliverables || []).map((x) => x.text),
         requirements: (v.content.brief.requirements || []).map((x) => x.text),
+        customSections: (v.content.brief.customSections || []).map((s) => ({
+          key: s.key,
+          label: s.label,
+          items: (s.items || []).map((x) => x.text),
+        })),
+        openQuestions: v.content.brief.openQuestions || [],
         decisions: (v.content.decisions || []).map((x) => x.text),
         tasks: (v.content.tasks || []).map((t) => ({
           text: t.text,

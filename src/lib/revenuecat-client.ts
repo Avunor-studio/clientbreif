@@ -25,34 +25,41 @@ const clientBriefCheckoutBranding: Partial<BrandingAppearance> = {
 };
 
 let activeAppUserId: string | null = null;
+let instanceQueue: Promise<Purchases> | null = null;
 
 export type PaywallLaunchResult =
   | { status: "purchased"; customerInfo: CustomerInfo }
   | { status: "cancelled" }
   | { status: "fallback_packages"; packages: Package[] };
 
-export async function getRevenueCatInstance(orgId: string): Promise<Purchases> {
-  const apiKey = getRevenueCatWebApiKey();
-  if (!apiKey) {
-    throw new Error(
-      "RevenueCat Web Billing is not configured yet (missing NEXT_PUBLIC_REVENUECAT_WEB_API_KEY).",
-    );
-  }
-  const { Purchases: RcPurchases } = await import("@revenuecat/purchases-js");
-  if (!RcPurchases.isConfigured()) {
-    const instance = RcPurchases.configure({
-      apiKey,
-      appUserId: orgId,
+export function getRevenueCatInstance(orgId: string): Promise<Purchases> {
+  const next = (instanceQueue ?? Promise.resolve(null as unknown as Purchases))
+    .catch(() => null as unknown as Purchases)
+    .then(async () => {
+      const apiKey = getRevenueCatWebApiKey();
+      if (!apiKey) {
+        throw new Error(
+          "RevenueCat Web Billing is not configured yet (missing NEXT_PUBLIC_REVENUECAT_WEB_API_KEY).",
+        );
+      }
+      const { Purchases: RcPurchases } = await import("@revenuecat/purchases-js");
+      if (!RcPurchases.isConfigured()) {
+        const instance = RcPurchases.configure({
+          apiKey,
+          appUserId: orgId,
+        });
+        activeAppUserId = orgId;
+        return instance;
+      }
+      const shared = RcPurchases.getSharedInstance();
+      if (activeAppUserId !== orgId) {
+        await shared.changeUser(orgId);
+        activeAppUserId = orgId;
+      }
+      return shared;
     });
-    activeAppUserId = orgId;
-    return instance;
-  }
-  const shared = RcPurchases.getSharedInstance();
-  if (activeAppUserId !== orgId) {
-    await shared.changeUser(orgId);
-    activeAppUserId = orgId;
-  }
-  return shared;
+  instanceQueue = next;
+  return next;
 }
 
 export async function launchRevenueCatPaywall({
@@ -106,8 +113,13 @@ export async function launchRevenueCatPaywall({
     ) {
       return { status: "cancelled" };
     }
-    // If no remote Paywall template is attached to the offering yet, fall back cleanly to package checkout.
-    if (selectedOffering.availablePackages.length > 0) {
+    const isMissingPaywallTemplate =
+      (error instanceof PurchasesError &&
+        error.errorCode === ErrorCode.UnsupportedError) ||
+      (error instanceof Error &&
+        /no paywall|paywall.*not.*found|offering.*paywall/i.test(error.message));
+    // Only fall back to direct package checkout when the offering has no remote Paywall template attached.
+    if (isMissingPaywallTemplate && selectedOffering.availablePackages.length > 0) {
       return {
         status: "fallback_packages",
         packages: selectedOffering.availablePackages,

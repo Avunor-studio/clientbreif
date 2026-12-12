@@ -51,13 +51,3 @@ export function sanitizeHttpsUrl(raw: string | undefined | null): string | null 
     return null;
   }
 }
-
-export function isRevenueCatCheckoutAvailable(): boolean {
-  const webSdk = Boolean(getRevenueCatWebApiKey());
-  const purchaseLink = Boolean(
-    process.env.REVENUECAT_PROJECT_ID &&
-      process.env.REVENUECAT_API_KEY &&
-      isValidRevenueCatPurchaseLink(process.env.REVENUECAT_PURCHASE_LINK),
-  );
-  return webSdk || purchaseLink;
-}

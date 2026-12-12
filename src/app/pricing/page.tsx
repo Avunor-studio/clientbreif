@@ -2,8 +2,10 @@ import Link from "next/link";
 import { ArrowUpRight, Check, ChevronDown } from "lucide-react";
 import { MarketingLayout } from "@/components/marketing";
 import { CheckoutComingSoon, WorkspacePlan } from "@/components/workspace-plan";
-import { isRevenueCatCheckoutAvailable } from "@/lib/revenuecat-config";
+import { isRevenueCatCheckoutAvailable } from "@/lib/revenuecat-server";
 import { publicMetadata } from "@/lib/seo";
+
+export const dynamic = "force-dynamic";
 
 const title = "ClientBrief Pricing — Free 14-Day Trial & US$29/mo Agency Workspace";
 const description =

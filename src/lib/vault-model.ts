@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { intakeFields } from "./intake-model";
 import { idSchema } from "./model";
 
 export const VAULT_KDF_ITERATIONS = 600_000;
@@ -107,7 +108,7 @@ export const ephemeralGenerateRequestSchema = z.object({
   decryptedIntake: z
     .object({
       id: idSchema,
-      answers: z.record(z.string().max(64), z.string().max(4000)),
+      answers: z.record(z.enum(intakeFields), z.string().max(4000)),
       custom_answers: z.record(z.string().max(64), z.string().max(4000)).optional(),
     })
     .nullable()

@@ -12,7 +12,7 @@ export class HttpError extends Error {
     super(message);
   }
 }
-export const MAX_JSON_BODY_BYTES = 2_000_000;
+export const MAX_JSON_BODY_BYTES = 2_500_000;
 
 export async function readJsonObject(req: Request): Promise<Record<string, unknown>> {
   const contentType = req.headers.get("content-type")?.toLowerCase().trim() || "";
@@ -93,13 +93,16 @@ export function isMissingSchemaError(
 }
 export function checked<T>(result: {
   data: T;
-  error: { message: string; code?: string } | null;
+  error: { message: string; code?: string; details?: string } | null;
 }): NonNullable<T> {
   if (result.error) {
     if (result.error.code === "PT402") {
       throw new HttpError(402, "This recording exceeds the available time. Open Settings to see recording usage and contact billing.");
     }
     if (result.error.code === "PT429") throw new ApiBudgetError(429, 60);
+    if (result.error.code === "PGRST116" && /0 rows/i.test(result.error.details || result.error.message || "")) {
+      throw new HttpError(404, "Resource not found.");
+    }
     if (/No suitable key|wrong key type/i.test(result.error.message)) {
       throw new HttpError(
         503,

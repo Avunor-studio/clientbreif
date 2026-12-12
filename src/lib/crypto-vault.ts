@@ -58,7 +58,15 @@ export function bytesToBase64Url(bytes: Uint8Array): string {
 }
 
 export function base64UrlToBytes(input: string): Uint8Array<ArrayBuffer> {
-  const clean = input.trim().replace(/-/g, "+").replace(/_/g, "/");
+  const trimmed = input.trim();
+  if (!trimmed || !/^[A-Za-z0-9+/_-]*={0,2}$/.test(trimmed)) {
+    throw new Error("Invalid base64url input.");
+  }
+  const unpadded = trimmed.replace(/=+$/, "");
+  if (unpadded.length % 4 === 1) {
+    throw new Error("Invalid base64url input.");
+  }
+  const clean = unpadded.replace(/-/g, "+").replace(/_/g, "/");
   const pad = clean.length % 4 ? "=".repeat(4 - (clean.length % 4)) : "";
   if (typeof Buffer !== "undefined") {
     const nodeBuf = Buffer.from(clean + pad, "base64");
@@ -257,6 +265,13 @@ export async function rotateVaultPassphrase(
   }
   const cleanCurrent =
     currentMode === "recovery" ? normalizeRecoveryKey(currentSecret) : currentSecret;
+  if (!cleanCurrent) {
+    throw new Error(
+      currentMode === "recovery"
+        ? "Enter your recovery key."
+        : "Enter your workspace passphrase.",
+    );
+  }
   const oldKek = await deriveKekFromSecret(
     cleanCurrent,
     vault.kdf_salt,
@@ -371,7 +386,12 @@ export async function generateLinkKey(): Promise<{
 }
 
 export async function importLinkKey(keyParam: string): Promise<CryptoKey> {
-  const raw = base64UrlToBytes(keyParam);
+  let raw: Uint8Array<ArrayBuffer>;
+  try {
+    raw = base64UrlToBytes(keyParam);
+  } catch {
+    throw new Error("Invalid decryption key in link.");
+  }
   if (raw.byteLength !== 32) {
     throw new Error("Invalid decryption key in link.");
   }

@@ -12,6 +12,7 @@ insert into public.meetings(id,organization_id,project_id,title,mime_type,bytes)
 ('30000000-0000-4000-8000-000000000003','org_test_a','20000000-0000-4000-8000-000000000001','A meeting 3','audio/mpeg',100),
 ('30000000-0000-4000-8000-000000000004','org_test_b','20000000-0000-4000-8000-000000000002','B meeting','audio/mpeg',100);
 update public.meetings set duration_seconds=60 where organization_id in ('org_test_a','org_test_b');
+insert into private.workspace_plans(org_id,plan,term_end) values('org_test_a','pro',now()+interval '30 days');
 do $$
 declare r jsonb; duplicate jsonb; r2 jsonb; r3 jsonb; v uuid; l uuid; newer uuid; response jsonb; content jsonb;
 begin
@@ -84,7 +85,7 @@ do $$ begin
  if (select count(id) from public.review_links)<>1 or (select count(*) from public.review_responses)<>1
  then raise exception 'Live review history unavailable';end if;
  if has_function_privilege('authenticated','public.claim_run(text,uuid,text)','EXECUTE') then raise exception 'Privileged RPC exposed';end if;
- if has_function_privilege('authenticated','public.submit_review(text,text,text,text,text)','EXECUTE') then raise exception 'Review RPC exposed';end if;
+ if has_function_privilege('authenticated','public.submit_review(text,text,text,text,text,jsonb,text,text)','EXECUTE') then raise exception 'Review RPC exposed';end if;
  if has_table_privilege('authenticated','public.meetings','UPDATE') then raise exception 'Privileged meeting updates exposed';end if;
  begin insert into public.clients(organization_id,name) values('org_test_b','Cross tenant');raise exception 'Cross tenant insertion accepted';
  exception when insufficient_privilege then null;end;

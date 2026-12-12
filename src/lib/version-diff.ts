@@ -145,7 +145,8 @@ function diffTaskLists(before: Task[], after: Task[]): TaskDiffItem[] {
   const results: TaskDiffItem[] = [];
 
   for (const next of after) {
-    let prev = byId.get(next.id);
+    const byIdMatch = byId.get(next.id);
+    let prev = byIdMatch && !usedBeforeIds.has(byIdMatch.id) ? byIdMatch : undefined;
     if (!prev) {
       prev = before.find(
         (t) =>

@@ -69,11 +69,22 @@ export default function IntakePage() {
     event.preventDefault(); if (!invite) return;
     const form = new FormData(event.currentTarget);
     const customAnswers = Object.fromEntries(
-      (invite.customQuestions || []).map((q) => [q.key, String(form.get(`custom:${q.key}`) || "")]),
+      (invite.customQuestions || []).map((q) => [q.key, String(form.get(`custom:${q.key}`) || "").trim()]),
     );
     const answers = Object.fromEntries(
       intakeFields.map((key) => [key, String(form.get(key) || "").trim()]),
     );
+    if (!answers.goals || !answers.deliverables) {
+      setError("Please fill in Goals & success measures and Requested deliverables.");
+      return;
+    }
+    const missingCustom = (invite.customQuestions || []).find(
+      (q) => q.required && !customAnswers[q.key],
+    );
+    if (missingCustom) {
+      setError(`${missingCustom.label} is required.`);
+      return;
+    }
     setBusy(true); setError("");
     try {
       if (invite.encrypted) {

@@ -53,10 +53,12 @@ export async function POST(req: NextRequest) {
           productId: verified.productId || state.productId,
         };
       } catch (err) {
-        console.warn("revenuecat.webhook.v2_enrich_skipped", {
+        console.error("revenuecat.webhook.v2_enrich_failed", {
           orgId: action.orgId,
+          eventId: action.eventId,
           message: err instanceof Error ? err.message : "unknown",
         });
+        return ok({ error: "Unable to verify subscription state with RevenueCat." }, 503);
       }
     }
 

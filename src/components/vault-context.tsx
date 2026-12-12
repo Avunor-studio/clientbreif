@@ -70,6 +70,26 @@ export function VaultProvider({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const lastOrgId = useRef<string | null | undefined>(orgId);
+  const modalRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!modalOpen) {
+      previousFocusRef.current?.focus();
+      previousFocusRef.current = null;
+      return;
+    }
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
+    modalRef.current?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setModalOpen(false);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [modalOpen]);
 
   useEffect(() => {
     if (lastOrgId.current !== orgId) {
@@ -150,8 +170,16 @@ export function VaultProvider({
     <VaultContext.Provider value={contextValue}>
       {children}
       {modalOpen && vault && (
-        <div className="vault-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="vault-unlock-title">
-          <div className="vault-modal card stack">
+        <div
+          className="vault-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="vault-unlock-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setModalOpen(false);
+          }}
+        >
+          <div ref={modalRef} tabIndex={-1} className="vault-modal card stack">
             <div className="row between">
               <h2 id="vault-unlock-title" className="row" style={{ gap: 8 }}>
                 <Lock size={18} aria-hidden="true" /> Unlock encrypted workspace

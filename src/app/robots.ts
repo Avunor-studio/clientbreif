@@ -1,6 +1,8 @@
 import type { MetadataRoute } from "next";
 import { getSiteConfig, privatePaths } from "@/lib/seo";
 
+export const dynamic = "force-dynamic";
+
 const aiSearchBots = [
   "GPTBot",
   "OAI-SearchBot",

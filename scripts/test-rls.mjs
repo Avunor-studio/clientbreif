@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
+import nextEnv from "@next/env";
 import { Client } from "pg";
+nextEnv.loadEnvConfig(process.cwd(), true);
 if (!process.env.DATABASE_URL)
   throw new Error(
     "Set DATABASE_URL to a direct or session-pooler Postgres connection. This test creates temporary fixtures inside a transaction and rolls them back.",

@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { Upload as TusUpload } from "tus-js-client";
 import { Upload, ArrowLeft, FileAudio, KeyRound, Pause, ShieldCheck, Sparkles } from "lucide-react";
@@ -64,6 +64,16 @@ export function UploadMeeting({
   const [outputLanguage, setOutputLanguage] = useState<"en" | "source">("en");
   const [visibility, setVisibility] = useState<"workspace" | "private">("workspace");
   const tus = useRef<TusUpload | null>(null);
+  const pauseUploadRef = useRef<(() => void) | null>(null);
+  const unmountedRef = useRef(false);
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      pauseUploadRef.current = null;
+      void tus.current?.abort();
+    };
+  }, []);
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget;
@@ -71,6 +81,7 @@ export function UploadMeeting({
     if (!file) return;
     setError("");
     setBusy(true);
+    let wasPaused = false;
     try {
       let m = meeting;
       if (!m) {
@@ -89,11 +100,19 @@ export function UploadMeeting({
           output_language: outputLanguage,
           visibility,
         });
+        if (unmountedRef.current) return;
         setMeeting(m);
       }
       if (!uploaded) {
         setStage("Uploading recording");
-        await new Promise<void>((resolve, reject) => {
+        const completed = await new Promise<boolean>((resolve, reject) => {
+          let settled = false;
+          pauseUploadRef.current = () => {
+            if (settled) return;
+            settled = true;
+            wasPaused = true;
+            resolve(false);
+          };
           const upload = new TusUpload(file, {
             endpoint: `${process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(".supabase.co", ".storage.supabase.co")}/storage/v1/upload/resumable`,
             ...tusAuthorization(getToken),
@@ -109,27 +128,51 @@ export function UploadMeeting({
             },
             fingerprint: async () =>
               `clientbrief-${m!.id}-${file.size}-${file.lastModified}`,
-            onError: reject,
+            onError: (err) => {
+              if (settled) return;
+              settled = true;
+              reject(err);
+            },
             onProgress: (sent, total) =>
               setProgress(Math.round((sent / total) * 100)),
-            onSuccess: () => resolve(),
+            onSuccess: () => {
+              if (settled) return;
+              settled = true;
+              resolve(true);
+            },
           });
           tus.current = upload;
           upload
             .findPreviousUploads()
             .then((previous) => {
+              if (settled || unmountedRef.current) return;
               if (previous.length) upload.resumeFromPreviousUpload(previous[0]);
               upload.start();
             })
-            .catch(reject);
+            .catch((err) => {
+              if (settled) return;
+              settled = true;
+              reject(err);
+            });
         });
+        pauseUploadRef.current = null;
+        if (!completed || unmountedRef.current) {
+          setBusy(false);
+          if (wasPaused) setStage("Upload paused");
+          return;
+        }
         setUploaded(true);
       }
+      if (unmountedRef.current) return;
       setStage("Starting transcription");
       await api(`meetings/${m.id}/process`, "POST", {});
+      if (refresh) void refresh();
+      if (unmountedRef.current) return;
       // Client-side navigation preserves the in-memory Vault DEK so auto-sealing runs seamlessly.
       router.push(`/app/meetings/${m.id}`);
     } catch (e) {
+      pauseUploadRef.current = null;
+      if (unmountedRef.current) return;
       if (e instanceof ApiError && e.status === 402) {
         setPaywallOpen(true);
       }
@@ -344,6 +387,7 @@ export function UploadMeeting({
               variant="outline"
               onClick={async () => {
                 await tus.current?.abort();
+                pauseUploadRef.current?.();
                 setBusy(false);
                 setStage("Upload paused");
               }}

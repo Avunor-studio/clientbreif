@@ -28,7 +28,7 @@ vi.mock("../src/workflows/meeting", () => ({
 vi.mock("../src/workflows/project", () => ({ generateProject: vi.fn() }));
 vi.mock("workflow/api", () => ({ start: mocks.start }));
 
-import { DELETE, POST } from "../src/app/api/[...path]/route";
+import { GET, DELETE, POST, PATCH } from "../src/app/api/[...path]/route";
 import { MAX_JSON_BODY_BYTES, readJsonObject } from "../src/lib/server";
 
 const id = "b1000000-0000-4000-8000-000000000001";
@@ -137,4 +137,40 @@ describe("meeting cleanup routes", () => {
       expect(mocks.start).toHaveBeenCalledTimes(match ? 1 : 0);
     },
   );
+});
+
+describe("route validation & authorization hardening", () => {
+  it("returns 404 instead of 401 for unknown /review or /intake routes", async () => {
+    const res1 = await POST(new NextRequest(url + "review/unknown", { method: "POST" }), {
+      params: Promise.resolve({ path: ["review", "unknown"] }),
+    });
+    expect(res1.status).toBe(404);
+    const res2 = await POST(new NextRequest(url + "intake", { method: "POST" }), {
+      params: Promise.resolve({ path: ["intake"] }),
+    });
+    expect(res2.status).toBe(404);
+  });
+
+  it("blocks non-admin members from claiming legacy meetings with null creator via visibility PATCH", async () => {
+    mocks.context.mockResolvedValue({ db: {}, orgId, userId: "user_member", isAdmin: false });
+    mocks.scopedMeeting.mockResolvedValue({ id, created_by_user_id: null, visibility: "workspace" });
+    const res = await PATCH(
+      new NextRequest(url + `meetings/${id}/visibility`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ visibility: "private" }),
+      }),
+      { params: Promise.resolve({ path: ["meetings", id, "visibility"] }) },
+    );
+    expect(res.status).toBe(403);
+  });
+
+  it("returns 400 on unknown export format before parsing version UUID", async () => {
+    const res = await GET(
+      new NextRequest(url + `meetings/${id}/export?format=bogus`),
+      { params: Promise.resolve({ path: ["meetings", id, "export"] }) },
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Unknown export format." });
+  });
 });

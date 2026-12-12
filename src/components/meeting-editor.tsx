@@ -66,7 +66,7 @@ type Detail = {
   links: ReviewLink[];
   recordingUrl: string | null;
   isAdmin: boolean;
-  intakes: IntakeResponse[];
+  intakes: (IntakeResponse & { decrypted?: boolean })[];
   intakeLinks?: IntakeLinkKeyMeta[];
   projectTemplateId?: string | null;
 };
@@ -111,8 +111,14 @@ export function MeetingEditor({
   const signedSource = useRef<{ url: string; at: number } | null>(null);
   const playbackPosition = useRef(0);
   const autoSealedRev = useRef<number | null>(null);
+  const sealingInFlight = useRef(false);
+  const handledSegmentQuery = useRef<string | null>(null);
+  const knownVersionIds = useRef<Set<string> | null>(null);
   const load = useCallback(
-    async (reset = false) => {
+    async (opts: boolean | { reset?: boolean; selectLatest?: boolean; forceSegments?: boolean } = false) => {
+      const reset = typeof opts === "boolean" ? opts : Boolean(opts.reset);
+      const selectLatest = typeof opts === "boolean" ? false : Boolean(opts.selectLatest);
+      const forceSegments = typeof opts === "boolean" ? false : Boolean(opts.forceSegments);
       try {
         const result = await api<Detail>(`meetings/${id}`);
         if (result.recordingUrl) {
@@ -136,19 +142,27 @@ export function MeetingEditor({
           setVaultLocked(true);
           setSegments([]);
           setContent(null);
+          setDirty(false);
+          setTranscriptDirty(false);
           return;
         }
         setVaultLocked(false);
 
+        let decryptIssues = 0;
         const decryptedSegments: Segment[] = dek
           ? await Promise.all(
               result.segments.map(async (s) => {
                 if (s.encryption_version === 1 && s.encrypted_payload && s.iv) {
-                  const plain = await decryptJson<{ speaker: string; text: string }>(dek, {
-                    ciphertext: s.encrypted_payload,
-                    iv: s.iv,
-                  });
-                  return { ...s, speaker: plain.speaker, text: plain.text };
+                  try {
+                    const plain = await decryptJson<{ speaker: string; text: string }>(dek, {
+                      ciphertext: s.encrypted_payload,
+                      iv: s.iv,
+                    });
+                    return { ...s, speaker: plain.speaker, text: plain.text };
+                  } catch {
+                    decryptIssues++;
+                    return { ...s, speaker: "Encrypted", text: "[Unable to decrypt segment]" };
+                  }
                 }
                 return s;
               }),
@@ -159,11 +173,16 @@ export function MeetingEditor({
           ? await Promise.all(
               result.versions.map(async (v) => {
                 if (v.encryption_version === 1 && v.encrypted_payload && v.iv) {
-                  const plain = await decryptJson<Output>(dek, {
-                    ciphertext: v.encrypted_payload,
-                    iv: v.iv,
-                  });
-                  return { ...v, content: plain };
+                  try {
+                    const plain = await decryptJson<Output>(dek, {
+                      ciphertext: v.encrypted_payload,
+                      iv: v.iv,
+                    });
+                    return { ...v, content: plain };
+                  } catch {
+                    decryptIssues++;
+                    return { ...v, content: null as unknown as Output };
+                  }
                 }
                 return v;
               }),
@@ -216,7 +235,7 @@ export function MeetingEditor({
         const intakeLinkMap = new Map(
           (result.intakeLinks || []).map((l) => [l.id, l]),
         );
-        const decryptedIntakes: IntakeResponse[] = dek
+        const decryptedIntakes: (IntakeResponse & { decrypted?: boolean })[] = dek
           ? await Promise.all(
               result.intakes.map(async (intake) => {
                 if (
@@ -226,7 +245,7 @@ export function MeetingEditor({
                 ) {
                   const linkMeta = intakeLinkMap.get(intake.link_id);
                   if (!linkMeta?.wrapped_link_key || !linkMeta.wrapped_link_key_iv) {
-                    return intake;
+                    return { ...intake, decrypted: false };
                   }
                   try {
                     const unwrapped = await decryptJson<{ k: string }>(dek, {
@@ -245,15 +264,22 @@ export function MeetingEditor({
                       ...intake,
                       answers: plain.answers,
                       custom_answers: plain.custom_answers || {},
+                      decrypted: true,
                     };
                   } catch {
-                    return intake;
+                    return { ...intake, decrypted: false };
                   }
                 }
-                return intake;
+                return { ...intake, decrypted: true };
               }),
             )
           : result.intakes;
+
+        if (decryptIssues > 0) {
+          setError(
+            `${decryptIssues} encrypted item${decryptIssues === 1 ? "" : "s"} could not be decrypted with your current vault key.`,
+          );
+        }
 
         const hydrated: Detail = {
           ...result,
@@ -266,19 +292,25 @@ export function MeetingEditor({
         setTemplateId((current) =>
           current === null ? hydrated.projectTemplateId || "" : current,
         );
-        if (reset) {
+        if (reset || forceSegments) {
           setSegments(hydrated.segments);
           setRevision(hydrated.meeting.transcript_revision);
         } else {
           setSegments((s) => (s.length ? s : hydrated.segments));
           setRevision((r) => r || hydrated.meeting.transcript_revision);
         }
-        const preferred = new URLSearchParams(window.location.search).get(
-          "version",
-        );
+        const readableVersions = hydrated.versions.filter((item) => Boolean(item.content?.brief));
+        const latestVersion = readableVersions[0];
+        const prevIds = knownVersionIds.current;
+        const hasNewLatest = Boolean(latestVersion && prevIds && !prevIds.has(latestVersion.id));
+        knownVersionIds.current = new Set(hydrated.versions.map((item) => item.id));
+        const preferred = selectLatest
+          ? null
+          : new URLSearchParams(window.location.search).get("version");
         const v =
-          hydrated.versions.find((v) => v.id === preferred) || hydrated.versions[0];
-        if (reset) {
+          (preferred ? readableVersions.find((item) => item.id === preferred) : null) ||
+          latestVersion;
+        if (reset || selectLatest || hasNewLatest) {
           setContent(v?.content ?? null);
           setVersionId(v?.id ?? "");
         } else if (v) {
@@ -301,8 +333,9 @@ export function MeetingEditor({
     const hasPlaintextSegments =
       data.segments.length > 0 && data.segments.some((s) => s.encryption_version !== 1);
     if (!hasPlaintextSegments) return;
-    if (autoSealedRev.current === data.meeting.transcript_revision) return;
-    autoSealedRev.current = data.meeting.transcript_revision;
+    const targetRev = data.meeting.transcript_revision;
+    if (autoSealedRev.current === targetRev || sealingInFlight.current) return;
+    sealingInFlight.current = true;
     void (async () => {
       try {
         const encryptedSegments = await Promise.all(
@@ -318,20 +351,25 @@ export function MeetingEditor({
           }),
         );
         await api(`meetings/${id}/encrypted-transcript`, "POST", {
-          revision: data.meeting.transcript_revision,
+          revision: targetRev,
           segments: encryptedSegments,
         });
+        autoSealedRev.current = targetRev;
         await load(true);
         setNotice("Transcript automatically sealed with your Zero-Knowledge Vault (AES-256-GCM).");
       } catch {
         // User can manually save/encrypt if a concurrent revision occurred.
+      } finally {
+        sealingInFlight.current = false;
       }
     })();
   }, [vaultConfigured, dek, data, id, transcriptDirty, dirty, load]);
   useEffect(() => {
     const segmentId = new URLSearchParams(window.location.search).get("segment");
+    if (!segmentId || handledSegmentQuery.current === segmentId) return;
     const segment = segments.find((s) => s.id === segmentId);
     if (segment) {
+      handledSegmentQuery.current = segmentId;
       setActiveSegmentId(segment.id);
       playbackPosition.current = segment.start_ms / 1000;
       document.getElementById(`segment-${segment.id}`)?.scrollIntoView({ block: "nearest" });
@@ -428,7 +466,15 @@ export function MeetingEditor({
         })}
         {intakeRefs.map((ref) => {
           const intake = data?.intakes.find((i) => i.id === ref.responseId);
-          return <details className="intake-citation" key={`${ref.responseId}:${ref.field}`}><summary>Intake · {intakeLabels[ref.field]}</summary><blockquote>{intake?.answers[ref.field] || "Source unavailable"}</blockquote><p className="small muted">Client-submitted {intake ? new Date(intake.created_at).toLocaleString() : ""}. This is not a recording timestamp.</p></details>;
+          const isBuiltIn = ref.field in intakeLabels;
+          const customKey = ref.field.startsWith("custom:") ? ref.field.slice(7) : ref.field;
+          const label = isBuiltIn
+            ? intakeLabels[ref.field as keyof typeof intakeLabels]
+            : customKey;
+          const value = isBuiltIn
+            ? intake?.answers[ref.field as keyof typeof intakeLabels]
+            : intake?.custom_answers?.[customKey];
+          return <details className="intake-citation" key={`${ref.responseId}:${ref.field}`}><summary>Intake · {label}</summary><blockquote>{value || "Source unavailable"}</blockquote><p className="small muted">Client-submitted {intake ? new Date(intake.created_at).toLocaleString() : ""}. This is not a recording timestamp.</p></details>;
         })}
       </div>
     );
@@ -498,16 +544,17 @@ export function MeetingEditor({
   const useZeroKnowledge = Boolean(dek && (vaultConfigured || isEncryptedMeeting));
   const Player = m.mime_type.startsWith("audio/") ? "audio" : "video";
   const processing = ["transcribing", "generating"].includes(m.status);
-  const selected = data.versions.find((v) => v.id === versionId);
+  const readableVersions = data.versions.filter((v) => Boolean(v.content?.brief));
+  const selected = readableVersions.find((v) => v.id === versionId);
   const selectedLinks = data.links.filter((l) => l.version_id === versionId);
   const stale =
     selected && selected.transcript_revision !== m.transcript_revision;
-  const otherVersions = data.versions.filter((v) => v.id !== versionId);
+  const otherVersions = readableVersions.filter((v) => v.id !== versionId);
   const effectiveCompareId =
     otherVersions.find((v) => v.id === compareVersionId)?.id ||
     otherVersions[0]?.id ||
     "";
-  const compareTarget = data.versions.find((v) => v.id === effectiveCompareId);
+  const compareTarget = readableVersions.find((v) => v.id === effectiveCompareId);
   const selectedIndex = data.versions.findIndex((v) => v.id === versionId);
   const compareIndex = data.versions.findIndex((v) => v.id === effectiveCompareId);
   const templateSelector = templates.length > 0 && (
@@ -605,7 +652,15 @@ export function MeetingEditor({
           >
             <Lock size={13} /> {m.visibility === "private" ? "Make workspace" : "Make private"}
           </Button>
-          <Button variant="outline" onClick={() => void load()}>
+          <Button
+            variant="outline"
+            onClick={() =>
+              void load({
+                forceSegments: !transcriptDirty,
+                selectLatest: !dirty,
+              })
+            }
+          >
             <RefreshCw size={14} /> Refresh
           </Button>
         </div>
@@ -889,6 +944,11 @@ export function MeetingEditor({
                     const selectedIntake = intakeId
                       ? data.intakes.find((i) => i.id === intakeId)
                       : null;
+                    if (selectedIntake?.encryption_version === 1 && !selectedIntake.decrypted) {
+                      throw new Error(
+                        "Unable to decrypt the selected intake submission. Verify your vault key or clear the intake selection.",
+                      );
+                    }
                     const res = await api<{ output: Output }>(
                       `meetings/${id}/generate-ephemeral`,
                       "POST",
@@ -920,7 +980,7 @@ export function MeetingEditor({
                       iv: enc.iv,
                       created_by: "ai",
                     });
-                    await load(true);
+                    await load({ reset: true, selectLatest: true });
                     setNotice("New encrypted draft generated and sealed in your browser.");
                   } else {
                     await api(`meetings/${id}/generate`, "POST", {
@@ -945,7 +1005,7 @@ export function MeetingEditor({
                   onChange={(e) => {
                     if (dirty && !window.confirm("Discard unsaved output changes?"))
                       return;
-                    const version = data.versions.find((item) => item.id === e.target.value);
+                    const version = readableVersions.find((item) => item.id === e.target.value);
                     if (version) {
                       setVersionId(version.id);
                       setContent(version.content);
@@ -955,9 +1015,14 @@ export function MeetingEditor({
                   }}
                 >
                   {data.versions.map((version, index) => (
-                    <option key={version.id} value={version.id}>
+                    <option
+                      key={version.id}
+                      value={version.id}
+                      disabled={!version.content?.brief}
+                    >
                       {index === 0 ? "Latest · " : ""}
                       {new Date(version.created_at).toLocaleString()}
+                      {!version.content?.brief ? " (Unable to decrypt)" : ""}
                     </option>
                   ))}
                 </select>
@@ -1270,7 +1335,7 @@ export function MeetingEditor({
                         });
                       }
                       setDirty(false);
-                      await load(true);
+                      await load({ reset: true, selectLatest: true });
                       setNotice(
                         useZeroKnowledge
                           ? "Encrypted version saved (AES-256-GCM). Earlier versions and approvals are unchanged."
@@ -1543,7 +1608,13 @@ export function MeetingEditor({
                     {l.review_responses.map((r, i) => (
                       <div className="stack" style={{ gap: 6, marginTop: 6 }} key={i}>
                         <p className="small">
-                          {r.name} · {r.comments || "Approved without comments"}
+                          {r.name} ·{" "}
+                          {r.comments ||
+                            (r.decision === "changes_requested"
+                              ? r.section_comments?.length
+                                ? "Requested changes (see section comments)"
+                                : "Requested changes"
+                              : "Approved without comments")}
                         </p>
                         {r.section_comments && r.section_comments.length > 0 && (
                           <ul className="section-comments-list">

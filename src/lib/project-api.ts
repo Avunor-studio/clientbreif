@@ -15,6 +15,7 @@ import {
 import { changeReviewSchema, type ScopeChange } from "./scope-model";
 import { env, generationApiKeyName } from "./config";
 import { generateProject } from "@/workflows/project";
+import { failProject } from "./project-processing";
 import type { WorkspaceBranding } from "./branding-model";
 import { validateCustomAnswers, type IntakeQuestionDef } from "./template-model";
 import { askProjectMemory, searchProjectMemory } from "./project-search";
@@ -52,27 +53,29 @@ async function loadTemplateQuestions(templateId: string | null | undefined): Pro
   return ((result.data as { intake_questions?: IntakeQuestionDef[] } | null)?.intake_questions) || [];
 }
 
+const vaultStateUnavailable = () =>
+  new HttpError(503, "The workspace encryption state is unavailable. Try again shortly.");
+
 async function hasWorkspaceVault(
   db: Awaited<ReturnType<typeof context>>["db"],
   organizationId: string,
 ): Promise<boolean> {
+  // Unknown is not "no vault": refuse the request instead of allowing plaintext.
+  let res: { data: unknown; error: { code?: string; message?: string } | null };
   try {
-    const res = await db
+    res = await db
       .from("workspace_vaults")
       .select("organization_id")
       .eq("organization_id", organizationId)
       .maybeSingle();
-    if (res.error) {
-      if (isMissingSchemaError(res.error)) return false;
-      throw new Error(res.error.message);
-    }
-    return Boolean(res.data);
-  } catch (error) {
-    if (error instanceof Error && /does not exist|schema cache/i.test(error.message)) {
-      return false;
-    }
-    return false;
+  } catch {
+    throw vaultStateUnavailable();
   }
+  if (res.error) {
+    if (isMissingSchemaError(res.error)) return false;
+    throw vaultStateUnavailable();
+  }
+  return Boolean(res.data);
 }
 
 export async function publicIntake(req: NextRequest, action: string) {
@@ -283,19 +286,19 @@ export async function projectFeature(
       isAdmin: ctx.isAdmin,
     };
   }
-  if (path[2] === "search" && method === "GET") {
+  if (path[2] === "search" && method === "GET" && path.length === 3) {
     const q = (req.nextUrl.searchParams.get("q") || "").trim().slice(0, 200);
     if (!q) return { matches: [] };
     const records = await loadProjectMemoryRecords(db, id);
     return { matches: searchProjectMemory(q, records) };
   }
-  if (path[2] === "ask" && method === "POST") {
+  if (path[2] === "ask" && method === "POST" && path.length === 3) {
     env(generationApiKeyName());
     const input = z.object({ question: z.string().trim().min(3).max(500) }).parse(await readJsonObject(req));
     const records = await loadProjectMemoryRecords(db, id);
     return askProjectMemory(input.question, { projectName: project.name, ...records });
   }
-  if (path[2] === "change-order-pdf" && method === "GET") {
+  if (path[2] === "change-order-pdf" && method === "GET" && path.length === 3) {
     const runId = idSchema.parse(req.nextUrl.searchParams.get("runId"));
     const [changesRes, brandingRes] = await Promise.all([
       db
@@ -337,7 +340,7 @@ export async function projectFeature(
       },
     });
   }
-  if (path[2] === "intake-links" && method === "POST") {
+  if (path[2] === "intake-links" && method === "POST" && path.length === 3) {
     if (!ctx.isAdmin) throw new HttpError(403, "An agency admin is required to share intake forms.");
     const body = req.body ? await readJsonObject(req) : {};
     const parsedLinkInput = z
@@ -406,13 +409,13 @@ export async function projectFeature(
       url: `${new URL(process.env.APP_URL || req.url).origin}/intake#token=${token}`,
     };
   }
-  if (path[2] === "intake-links" && method === "DELETE") {
+  if (path[2] === "intake-links" && method === "DELETE" && path.length === 4) {
     if (!ctx.isAdmin) throw new HttpError(403, "An agency admin is required to revoke intake forms.");
     const result = checked(await adminDb().from("intake_links").update({ revoked_at: new Date().toISOString() }).eq("id", idSchema.parse(path[3])).eq("organization_id", ctx.orgId).eq("project_id", id).select("id").maybeSingle());
     if (!result) throw new HttpError(404, "Intake link not found.");
     return { revoked: true };
   }
-  if (path[2] === "prepare" || path[2] === "scope-check") {
+  if ((path[2] === "prepare" || path[2] === "scope-check") && path.length === 3) {
     if (method !== "POST") throw new HttpError(405, "Use POST for this action.");
     env(generationApiKeyName());
     const body = await readJsonObject(req);
@@ -470,7 +473,17 @@ export async function projectFeature(
         workflowId = (await start(generateProject, [run.id], { experimental_hook: { token: `project:${run.id}`, experimental_minRetention: "7 days" } })).runId;
       } catch (error) {
         if (HookConflictError.is(error) && error.conflictingRunId) workflowId = error.conflictingRunId;
-        else throw error;
+        else {
+          try {
+            await failProject(
+              run.id,
+              error instanceof Error ? error.message : "Failed to start project workflow.",
+            );
+          } catch {
+            // Preserve the original start error.
+          }
+          throw error;
+        }
       }
       checked(await adminDb().from("project_runs").update({ workflow_id: workflowId }).eq("id", run.id));
     }
@@ -485,7 +498,7 @@ export async function projectFeature(
     });
     return { runId: run.id, status: run.status };
   }
-  if (path[2] === "changes" && method === "PATCH") {
+  if (path[2] === "changes" && method === "PATCH" && path.length === 4) {
     const input = changeReviewSchema.parse(await readJsonObject(req));
     // The scoped read also excludes deleted meetings and deleted baselines.
     const change = checked(await db.from("scope_changes").select("id,revision").eq("id", idSchema.parse(path[3])).eq("project_id", id).maybeSingle());

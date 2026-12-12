@@ -3,6 +3,8 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  Component,
+  type ReactNode,
   useCallback,
   useEffect,
   useRef,
@@ -150,6 +152,43 @@ function SidebarVaultStatus() {
 export function Status({ value }: { value: string }) {
   return <span className={`badge ${value}`}>{value.replaceAll("_", " ")}</span>;
 }
+class WorkspaceErrorBoundary extends Component<
+  { resetKey: string; children: ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidUpdate(prevProps: { resetKey: string }) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <section className="card stack">
+          <h1>We could not display this workspace view</h1>
+          <p className="muted">
+            Something went wrong while rendering this page. Try again or return to your workspace overview.
+          </p>
+          <div className="row">
+            <Button onClick={() => this.setState({ hasError: false })}>Try again</Button>
+            <Button asChild variant="outline">
+              <Link href="/app" prefetch={false}>Back to overview</Link>
+            </Button>
+          </div>
+        </section>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export function Workspace({ children }: { children: React.ReactNode }) {
   const { isLoaded, userId, sessionId, orgId } = useAuth();
   const pathname = usePathname();
@@ -316,37 +355,39 @@ export function Workspace({ children }: { children: React.ReactNode }) {
                   Client and project setup is available.
                 </div>
               )}
-              {section === "dashboard" ? (
-                <Dashboard data={data} refresh={refresh} />
-              ) : section === "projects" && path[1] ? (
-                <ProjectWorkspace key={path[1]} id={path[1]} />
-              ) : section === "projects" ? (
-                <Projects data={data} refresh={refresh} />
-              ) : section === "new" ? (
-                <UploadMeeting data={data} refresh={refresh} />
-              ) : section === "meetings" && path[1] ? (
-                <MeetingEditor
-                  key={path[1]}
-                  id={path[1]}
-                  templates={data.templates || []}
-                  branding={data.branding}
-                  refreshWorkspace={refresh}
-                />
-              ) : section === "meetings" ? (
-                <>
-                  <PageTitle
-                    title="All meetings"
-                    subtitle="Your conversations, organized and ready for the next step."
+              <WorkspaceErrorBoundary resetKey={pathname}>
+                {section === "dashboard" ? (
+                  <Dashboard data={data} refresh={refresh} />
+                ) : section === "projects" && path[1] ? (
+                  <ProjectWorkspace key={path[1]} id={path[1]} />
+                ) : section === "projects" ? (
+                  <Projects data={data} refresh={refresh} />
+                ) : section === "new" ? (
+                  <UploadMeeting data={data} refresh={refresh} />
+                ) : section === "meetings" && path[1] ? (
+                  <MeetingEditor
+                    key={path[1]}
+                    id={path[1]}
+                    templates={data.templates || []}
+                    branding={data.branding}
+                    refreshWorkspace={refresh}
                   />
-                  <Meetings data={data} />
-                </>
-              ) : section === "approvals" ? (
-                <Approvals data={data} />
-              ) : section === "settings" ? (
-                <Settings data={data} refresh={refresh} />
-              ) : (
-                <p>Page not found.</p>
-              )}
+                ) : section === "meetings" ? (
+                  <>
+                    <PageTitle
+                      title="All meetings"
+                      subtitle="Your conversations, organized and ready for the next step."
+                    />
+                    <Meetings data={data} />
+                  </>
+                ) : section === "approvals" ? (
+                  <Approvals data={data} />
+                ) : section === "settings" ? (
+                  <Settings data={data} refresh={refresh} />
+                ) : (
+                  <p>Page not found.</p>
+                )}
+              </WorkspaceErrorBoundary>
             </>
           ) : null}
         </main>
@@ -488,6 +529,7 @@ function Dashboard({
   );
 }
 function Meetings({ data, limit }: { data: Bootstrap; limit?: number }) {
+  const router = useRouter();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
   const filtered = data.meetings.filter((meeting) => {
@@ -595,7 +637,15 @@ function Meetings({ data, limit }: { data: Bootstrap; limit?: number }) {
             </thead>
             <tbody>
               {rows.map((m) => (
-                <tr key={m.id} className="meeting-row">
+                <tr
+                  key={m.id}
+                  className="meeting-row"
+                  onClick={(e) => {
+                    if ((e.target as Element).closest("a,button,input,select,textarea")) return;
+                    if (window.getSelection()?.toString()) return;
+                    router.push(`/app/meetings/${m.id}`);
+                  }}
+                >
                   <td>
                     <Link
                       className="meeting-title"
@@ -981,6 +1031,7 @@ function Settings({
   refresh: () => Promise<void>;
 }) {
   const [error, setError] = useState("");
+  const [retryingCleanupId, setRetryingCleanupId] = useState<string | null>(null);
   const allowance = data.allowance;
   const end = new Date(allowance.endsAt);
   const expired = end.getTime() <= Date.now();
@@ -1046,16 +1097,21 @@ function Settings({
               {data.isAdmin && (
                 <Button
                   variant="outline"
+                  disabled={retryingCleanupId === m.id}
                   onClick={async () => {
+                    setError("");
+                    setRetryingCleanupId(m.id);
                     try {
                       await api(`meetings/${m.id}/cleanup`, "POST", {});
                       await refresh();
                     } catch (e) {
                       setError((e as Error).message);
+                    } finally {
+                      setRetryingCleanupId(null);
                     }
                   }}
                 >
-                  Retry cleanup
+                  {retryingCleanupId === m.id ? "Retrying…" : "Retry cleanup"}
                 </Button>
               )}
             </div>

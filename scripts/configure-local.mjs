@@ -1,6 +1,6 @@
-import { readFileSync, appendFileSync } from "node:fs";
+import { existsSync, readFileSync, appendFileSync } from "node:fs";
 // Public project configuration only. Existing local secrets are never printed or overwritten.
-let current = readFileSync(".env.local", "utf8");
+let current = existsSync(".env.local") ? readFileSync(".env.local", "utf8") : "";
 const defaults = {
   NEXT_PUBLIC_SUPABASE_URL: "https://wyboymyzzoarwyuatrhk.supabase.co",
   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:

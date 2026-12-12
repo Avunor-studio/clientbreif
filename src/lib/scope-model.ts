@@ -10,7 +10,7 @@ export const scopeSchema = z.object({ changes: z.array(z.object({
   title: z.string().min(1).max(250), description: z.string().min(1).max(4000),
   reason: z.string().min(1).max(2000), category,
   segmentIds: z.array(z.string().uuid()).min(1).max(30),
-  baselineRefs: z.array(z.string().regex(/^(scope|deliverables|requirements):\d+$/)).max(30),
+  baselineRefs: z.array(z.string().regex(/^(?:scope|deliverables|requirements|custom:[a-z][a-z0-9_]{0,39}):\d+$/)).max(30),
 })).max(40) });
 export type ScopeSuggestion = z.infer<typeof scopeSchema>["changes"][number];
 export const changeReviewSchema = z.object({
@@ -24,9 +24,17 @@ export type ScopeChange = {
   revision: number; reviewed_by: string | null; updated_at: string; created_at: string;
 };
 export function baselineItems(brief: Output["brief"]) {
-  return (["scope", "deliverables", "requirements"] as const).flatMap((field) =>
-    brief[field].map((item, index) => ({ id: `${field}:${index}`, text: item.text })),
-  );
+  return [
+    ...(["scope", "deliverables", "requirements"] as const).flatMap((field) =>
+      brief[field].map((item, index) => ({ id: `${field}:${index}`, text: item.text })),
+    ),
+    ...(brief.customSections || []).flatMap((section) =>
+      section.items.map((item, index) => ({
+        id: `custom:${section.key}:${index}`,
+        text: item.text,
+      })),
+    ),
+  ];
 }
 export function validateScope(output: z.infer<typeof scopeSchema>, segments: Segment[], brief: Output["brief"]) {
   const ids = new Set(segments.map((s) => s.id));

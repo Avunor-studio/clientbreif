@@ -112,4 +112,30 @@ describe("version diffing", () => {
     expect(diff.tasks[1]).toMatchObject({ status: "added", text: "Send CMS credentials" });
     expect(diff.summary.totalChanges).toBeGreaterThan(5);
   });
+
+  it("does not double-match a task when text fallback precedes an ID match", () => {
+    const older = baseOutput();
+    const newer = baseOutput();
+    newer.tasks = [
+      {
+        id: tid2,
+        text: "Share brand guidelines",
+        segmentIds: [sid1],
+        owner: "Maya",
+        deadline: "2026-12-10",
+        completed: false,
+      },
+      {
+        id: tid1,
+        text: "Share brand guidelines",
+        segmentIds: [sid1],
+        owner: "Maya",
+        deadline: "2026-12-10",
+        completed: false,
+      },
+    ];
+    const diff = diffVersions(older, newer);
+    expect(diff.tasks.filter((t) => t.status === "unchanged")).toHaveLength(1);
+    expect(diff.tasks.filter((t) => t.status === "added")).toHaveLength(1);
+  });
 });

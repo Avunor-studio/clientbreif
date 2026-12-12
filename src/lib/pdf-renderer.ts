@@ -12,6 +12,8 @@ const CONTENT_WIDTH = PAGE_WIDTH - MARGIN * 2;
 
 function toWinAnsi(raw: string): string {
   return raw
+    .replace(/\r\n?/g, "\n")
+    .replace(/\t/g, "  ")
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201C\u201D]/g, '"')
     .replace(/[\u2013\u2014]/g, "-")
@@ -119,7 +121,7 @@ class PdfCursor {
         font: this.bold,
         color: rgb(1, 1, 1),
       });
-      page.drawText(toWinAnsi(this.brandName), {
+      page.drawText(toWinAnsi(this.brandName).replace(/\s+/g, " ").trim(), {
         x: MARGIN + 34,
         y: PAGE_HEIGHT - 47,
         size: 13,
@@ -142,27 +144,38 @@ class PdfCursor {
   }
 
   heading(text: string, size = 13) {
-    this.ensureSpace(size + 16);
-    this.page.drawText(toWinAnsi(text), {
-      x: MARGIN,
-      y: this.y,
-      size,
-      font: this.bold,
-      color: rgb(0.1, 0.1, 0.11),
-    });
-    this.y -= size + 7;
+    const lines = wrapLine(text, this.bold, size, CONTENT_WIDTH).filter(Boolean);
+    if (!lines.length) return;
+    const lineHeight = size * 1.25;
+    for (const line of lines) {
+      this.ensureSpace(lineHeight + 4);
+      this.page.drawText(line, {
+        x: MARGIN,
+        y: this.y,
+        size,
+        font: this.bold,
+        color: rgb(0.1, 0.1, 0.11),
+      });
+      this.y -= lineHeight;
+    }
+    this.y -= 5;
   }
 
   eyebrow(text: string) {
-    this.ensureSpace(16);
-    this.page.drawText(toWinAnsi(text.toUpperCase()), {
-      x: MARGIN,
-      y: this.y,
-      size: 8.5,
-      font: this.bold,
-      color: this.accent,
-    });
-    this.y -= 14;
+    const lines = wrapLine(text.toUpperCase(), this.bold, 8.5, CONTENT_WIDTH).filter(Boolean);
+    if (!lines.length) return;
+    for (const line of lines) {
+      this.ensureSpace(14);
+      this.page.drawText(line, {
+        x: MARGIN,
+        y: this.y,
+        size: 8.5,
+        font: this.bold,
+        color: this.accent,
+      });
+      this.y -= 12;
+    }
+    this.y -= 2;
   }
 
   paragraph(
@@ -194,6 +207,7 @@ class PdfCursor {
     const size = 10.5;
     const lineHeight = size * 1.45;
     const lines = wrapLine(text, this.regular, size, CONTENT_WIDTH - 14);
+    while (lines.length && !lines[0]) lines.shift();
     if (!lines.length) return;
     this.ensureSpace(lineHeight);
     this.page.drawText("-", {
@@ -239,16 +253,26 @@ class PdfCursor {
         thickness: 0.5,
         color: rgb(0.87, 0.87, 0.89),
       });
-      const left = this.footerNote || `${this.brandName} - Saved project document`;
-      page.drawText(toWinAnsi(left.slice(0, 95)), {
+      const pageLabel = `Page ${index + 1} of ${total}`;
+      const labelWidth = this.regular.widthOfTextAtSize(pageLabel, 8.5);
+      const maxLeftWidth = Math.max(80, CONTENT_WIDTH - labelWidth - 12);
+      const rawLeft = toWinAnsi(this.footerNote || `${this.brandName} - Saved project document`)
+        .replace(/\s+/g, " ")
+        .trim();
+      let left = rawLeft;
+      if (this.regular.widthOfTextAtSize(left, 8.5) > maxLeftWidth) {
+        while (left.length > 1 && this.regular.widthOfTextAtSize(`${left}...`, 8.5) > maxLeftWidth) {
+          left = left.slice(0, -1);
+        }
+        left = `${left.trimEnd()}...`;
+      }
+      page.drawText(left, {
         x: MARGIN,
         y: MARGIN - 22,
         size: 8.5,
         font: this.regular,
         color: rgb(0.4, 0.4, 0.45),
       });
-      const pageLabel = `Page ${index + 1} of ${total}`;
-      const labelWidth = this.regular.widthOfTextAtSize(pageLabel, 8.5);
       page.drawText(pageLabel, {
         x: PAGE_WIDTH - MARGIN - labelWidth,
         y: MARGIN - 22,

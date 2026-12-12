@@ -140,7 +140,7 @@ p + p {
 }
 .btn-primary {
   background: var(--primary);
-  color: white;
+  color: var(--primary-foreground, white);
   box-shadow: 0 2px 3px #6f27371a;
 }
 .btn-primary:hover {
@@ -364,12 +364,6 @@ select:focus {
   margin: 28px 0 15px;
 }
 .meeting-row {
-  position: relative;
-}
-.meeting-row .meeting-title::after {
-  content: "";
-  position: absolute;
-  inset: 0;
   cursor: pointer;
 }
 .meeting-row:hover {

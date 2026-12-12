@@ -40,7 +40,7 @@ export async function activeRun(runId: string) {
     meeting.deleted_at ||
     (meeting.recording_deleted && run.kind === "transcribe")
   )
-    throw new Error("Processing cancelled.");
+    throw new FatalError("Processing cancelled.");
   return { db, run, meeting };
 }
 async function assembly(path: string, init: RequestInit = {}) {
@@ -100,8 +100,17 @@ export async function submitTranscription(runId: string) {
     .eq("id", meeting.id)
     .single();
   if (!current || current.recording_deleted || current.deleted_at) {
-    await assembly(`transcript/${result.id}`, { method: "DELETE" });
-    throw new Error("Processing cancelled.");
+    try {
+      await assembly(`transcript/${result.id}`, { method: "DELETE" });
+      await db
+        .from("meetings")
+        .update({ provider_id: null })
+        .eq("id", meeting.id)
+        .eq("provider_id", result.id);
+    } catch {
+      // Best-effort cleanup; begin_cleanup/cleanupMeeting still clears remaining state.
+    }
+    throw new FatalError("Processing cancelled.");
   }
   return result.id as string;
 }
@@ -109,12 +118,12 @@ export async function pollTranscription(runId: string, providerId: string) {
   await activeRun(runId);
   const result = await assembly(`transcript/${providerId}`);
   if (result.status === "error")
-    throw new Error(result.error || "Transcription failed.");
+    throw new FatalError(result.error || "Transcription failed.");
   if (result.status !== "completed") return false;
   if (result.audio_duration > 3600)
-    throw new Error("Recording exceeds the 60 minute limit.");
+    throw new FatalError("Recording exceeds the 60 minute limit.");
   if (!result.text?.trim() || !result.utterances?.length)
-    throw new Error("No clear speech was found. Try another recording.");
+    throw new FatalError("No clear speech was found. Try another recording.");
   const segments: Segment[] = result.utterances.map(
     (s: { speaker: string; start: number; end: number; text: string }) => ({
       id: randomUUID(),
@@ -125,7 +134,7 @@ export async function pollTranscription(runId: string, providerId: string) {
     }),
   );
   const { db, meeting } = await activeRun(runId);
-  unwrap(
+  const committed = unwrap(
     await db.rpc("commit_transcript", {
       p_run: runId,
       p_segments: segments,
@@ -135,6 +144,7 @@ export async function pollTranscription(runId: string, providerId: string) {
         : {}),
     }),
   );
+  if (committed === false) throw new FatalError("Processing cancelled.");
   // Immediately purge the transcript copy from AssemblyAI so third-party servers retain zero agency data.
   try {
     await assembly(`transcript/${providerId}`, { method: "DELETE" });
@@ -152,22 +162,26 @@ export async function pollTranscription(runId: string, providerId: string) {
       !vaultRes.error &&
       Boolean((vaultRes.data as { auto_delete_audio?: boolean } | null)?.auto_delete_audio);
     if (autoDelete && meeting.recording_path && !meeting.recording_deleted) {
-      await db.storage.from("recordings").remove([meeting.recording_path]);
-      await db
-        .from("meetings")
-        .update({
-          recording_deleted: true,
-          recording_path: null,
-          provider_id: null,
-        })
-        .eq("id", meeting.id);
-      await db.from("security_audit_logs").insert({
-        organization_id: meeting.organization_id,
-        action: "recording_purged",
-        resource_type: "meeting",
-        resource_id: meeting.id,
-        metadata: { reason: "auto_delete_after_transcription" },
-      });
+      const removeRes = await db.storage.from("recordings").remove([meeting.recording_path]);
+      if (!removeRes?.error) {
+        const updateRes = await db
+          .from("meetings")
+          .update({
+            recording_deleted: true,
+            recording_path: null,
+            provider_id: null,
+          })
+          .eq("id", meeting.id);
+        if (!updateRes?.error) {
+          await db.from("security_audit_logs").insert({
+            organization_id: meeting.organization_id,
+            action: "recording_purged",
+            resource_type: "meeting",
+            resource_id: meeting.id,
+            metadata: { reason: "auto_delete_after_transcription" },
+          });
+        }
+      }
     }
   } catch {
     // Never fail an already-committed transcription if optional vault/storage purge is unavailable in test mocks.
@@ -220,32 +234,34 @@ export async function ephemeralGenerateOutputs({
     throw error;
   });
   const rawOutput = generated.output as Record<string, unknown>;
-  if (
-    customSections.length &&
-    rawOutput &&
-    typeof rawOutput === "object" &&
-    rawOutput.brief &&
-    typeof rawOutput.brief === "object"
-  ) {
-    const rawBrief = rawOutput.brief as Record<string, unknown>;
-    const rawCustom = Array.isArray(rawBrief.customSections) ? rawBrief.customSections : [];
-    const byKey = new Map(
-      rawCustom
-        .filter((s): s is { key: string; label?: string; items?: unknown[] } => Boolean(s && typeof s === "object" && "key" in s))
-        .map((s) => [s.key, s]),
-    );
-    rawBrief.customSections = customSections.map((def) => ({
-      key: def.key,
-      label: def.label,
-      items: Array.isArray(byKey.get(def.key)?.items) ? byKey.get(def.key)!.items : [],
-    }));
+  if (rawOutput && typeof rawOutput === "object") {
+    if (
+      customSections.length &&
+      rawOutput.brief &&
+      typeof rawOutput.brief === "object"
+    ) {
+      const rawBrief = rawOutput.brief as Record<string, unknown>;
+      const rawCustom = Array.isArray(rawBrief.customSections) ? rawBrief.customSections : [];
+      const byKey = new Map(
+        rawCustom
+          .filter((s): s is { key: string; label?: string; items?: unknown[] } => Boolean(s && typeof s === "object" && "key" in s))
+          .map((s) => [s.key, s]),
+      );
+      rawBrief.customSections = customSections.map((def) => ({
+        key: def.key,
+        label: def.label,
+        items: Array.isArray(byKey.get(def.key)?.items) ? byKey.get(def.key)!.items : [],
+      }));
+    }
+    if (Array.isArray(rawOutput.tasks)) {
+      rawOutput.tasks = rawOutput.tasks.map((t) =>
+        t && typeof t === "object"
+          ? { ...(t as Record<string, unknown>), id: randomUUID(), completed: false }
+          : t,
+      );
+    }
   }
   const output = outputSchema.parse(rawOutput);
-  output.tasks = output.tasks.map((t) => ({
-    ...t,
-    id: randomUUID(),
-    completed: false,
-  }));
   validateReferences(output, segments, intakes);
   return { output, usage: generated.usage };
 }
@@ -253,6 +269,11 @@ export async function ephemeralGenerateOutputs({
 export async function generateOutputs(runId: string) {
   const { db, run, meeting } = await activeRun(runId);
   console.info("generation.start", { runId });
+  if (meeting.encryption_version === 1) {
+    throw new FatalError(
+      "This meeting is end-to-end encrypted. Generate drafts from an unlocked browser session.",
+    );
+  }
   const segments = unwrap(
     await db
       .from("transcript_segments")
@@ -260,9 +281,19 @@ export async function generateOutputs(runId: string) {
       .eq("meeting_id", meeting.id)
       .order("start_ms"),
   ) as Segment[];
+  if (segments.some((s) => s.encryption_version === 1)) {
+    throw new FatalError(
+      "This transcript is end-to-end encrypted. Generate drafts from an unlocked browser session.",
+    );
+  }
   const intakes: IntakeResponse[] = run.intake_response_id
     ? [unwrap(await db.from("intake_responses").select("*").eq("id", run.intake_response_id).eq("organization_id", run.organization_id).eq("project_id", meeting.project_id).single()) as IntakeResponse]
     : [];
+  if (intakes.some((i) => i.encryption_version === 1)) {
+    throw new FatalError(
+      "This intake submission is end-to-end encrypted. Generate drafts from an unlocked browser session.",
+    );
+  }
   const template = run.template_id
     ? (unwrap(
         await db
@@ -288,16 +319,20 @@ export async function generateOutputs(runId: string) {
     targetLanguage,
   });
   await activeRun(runId);
-  unwrap(
-    await db.rpc("save_output", {
-      p_meeting: meeting.id,
-      p_org: run.organization_id,
-      p_content: output,
-      p_revision: run.transcript_revision,
-      p_user: "ai",
-      p_run: runId,
-    }),
-  );
+  const saveRes = await db.rpc("save_output", {
+    p_meeting: meeting.id,
+    p_org: run.organization_id,
+    p_content: output,
+    p_revision: run.transcript_revision,
+    p_user: "ai",
+    p_run: runId,
+  });
+  if (saveRes.error) {
+    if (/changed|cancelled/i.test(saveRes.error.message)) {
+      throw new FatalError(saveRes.error.message);
+    }
+    throw new Error(saveRes.error.message);
+  }
   console.info("generation.completed", {
     runId,
     inputTokens: usage.inputTokens,
@@ -325,22 +360,25 @@ export async function failRun(runId: string, message: string) {
       .eq("id", run.meeting_id)
       .is("deleted_at", null)
       .in("cleanup_status", ["none", "completed"]);
-    try {
-      const { data: failedMeeting } = await db
-        .from("meetings")
-        .select("provider_id")
-        .eq("id", run.meeting_id)
-        .maybeSingle();
-      if (failedMeeting?.provider_id) {
-        await assembly(`transcript/${failedMeeting.provider_id}`, { method: "DELETE" });
-        await db
+    const isTimeout = /timed out/i.test(message);
+    if (!isTimeout) {
+      try {
+        const { data: failedMeeting } = await db
           .from("meetings")
-          .update({ provider_id: null })
+          .select("provider_id")
           .eq("id", run.meeting_id)
-          .eq("provider_id", failedMeeting.provider_id);
+          .maybeSingle();
+        if (failedMeeting?.provider_id) {
+          await assembly(`transcript/${failedMeeting.provider_id}`, { method: "DELETE" });
+          await db
+            .from("meetings")
+            .update({ provider_id: null })
+            .eq("id", run.meeting_id)
+            .eq("provider_id", failedMeeting.provider_id);
+        }
+      } catch {
+        // Best-effort purge of failed third-party transcription job.
       }
-    } catch {
-      // Best-effort purge of failed third-party transcription job.
     }
   }
   console.error("processing.failed", { runId, message });

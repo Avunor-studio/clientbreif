@@ -23,11 +23,18 @@ import {
   ShieldCheck,
 } from "lucide-react";
 
+function useClientReducedMotion(): boolean {
+  const raw = useReducedMotion();
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  return Boolean(mounted && raw);
+}
+
 export function HeroSection3D({ children }: { children: ReactNode }) {
   const sectionRef = useRef<HTMLElement>(null);
   const rectRef = useRef<DOMRect | null>(null);
   const inView = useInView(sectionRef, { amount: 0.05 });
-  const reduced = useReducedMotion();
+  const reduced = useClientReducedMotion();
 
   const rawX = useMotionValue(0);
   const smoothX = useSpring(rawX, { stiffness: 120, damping: 24 });
@@ -104,15 +111,15 @@ const waveHeights = [0.45, 0.95, 0.65, 1, 0.5];
 export function Hero3DStage({ children }: { children: ReactNode }) {
   const stageRef = useRef<HTMLDivElement>(null);
   const inView = useInView(stageRef, { amount: 0.05 });
-  const reduced = useReducedMotion();
+  const reduced = useClientReducedMotion();
 
   return (
     <div ref={stageRef} className="hero-preview-stage">
       <motion.figure
         className="workspace-preview hero-preview-frame"
-        initial={reduced ? false : { opacity: 0, y: 18 }}
+        initial={{ opacity: 0, y: 18 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+        transition={reduced ? { duration: 0 } : { duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
       >
         <figcaption className="hero-preview-chrome">
           <span className="hero-chrome-title">
@@ -131,9 +138,9 @@ export function Hero3DStage({ children }: { children: ReactNode }) {
         <div className="hero-preview-strip" aria-label="Workspace highlights">
           <motion.div
             className="hero-preview-item"
-            initial={reduced ? false : { opacity: 0, y: 10 }}
+            initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4, delay: 0.12, ease: "easeOut" }}
+            transition={reduced ? { duration: 0 } : { duration: 0.4, delay: 0.12, ease: "easeOut" }}
           >
             <div className="hero-preview-item-head">
               <AudioLines size={13} aria-hidden="true" />
@@ -165,9 +172,9 @@ export function Hero3DStage({ children }: { children: ReactNode }) {
 
           <motion.div
             className="hero-preview-item"
-            initial={reduced ? false : { opacity: 0, y: 10 }}
+            initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4, delay: 0.2, ease: "easeOut" }}
+            transition={reduced ? { duration: 0 } : { duration: 0.4, delay: 0.2, ease: "easeOut" }}
           >
             <div className="hero-preview-item-head">
               <FileDiff size={13} aria-hidden="true" />
@@ -178,9 +185,9 @@ export function Hero3DStage({ children }: { children: ReactNode }) {
 
           <motion.div
             className="hero-preview-item"
-            initial={reduced ? false : { opacity: 0, y: 10 }}
+            initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4, delay: 0.28, ease: "easeOut" }}
+            transition={reduced ? { duration: 0 } : { duration: 0.4, delay: 0.28, ease: "easeOut" }}
           >
             <div className="hero-preview-item-head">
               <Check size={13} aria-hidden="true" />
@@ -238,7 +245,7 @@ export function DocumentStack3D() {
   const inView = useInView(containerRef, { amount: 0.1 });
   const [active, setActive] = useState(0);
   const [paused, setPaused] = useState(false);
-  const reduced = useReducedMotion();
+  const reduced = useClientReducedMotion();
 
   useEffect(() => {
     if (paused || reduced || !inView) return;
@@ -247,6 +254,24 @@ export function DocumentStack3D() {
     }, 4400);
     return () => clearInterval(timer);
   }, [paused, reduced, inView]);
+
+  function handleTabKeyDown(e: React.KeyboardEvent, index: number) {
+    let next: number | null = null;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+      next = (index + 1) % stackLayers.length;
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+      next = (index - 1 + stackLayers.length) % stackLayers.length;
+    } else if (e.key === "Home") {
+      next = 0;
+    } else if (e.key === "End") {
+      next = stackLayers.length - 1;
+    }
+    if (next !== null) {
+      e.preventDefault();
+      setActive(next);
+      document.getElementById(`doc-stack-tab-${stackLayers[next].step}`)?.focus();
+    }
+  }
 
   return (
     <div
@@ -264,11 +289,15 @@ export function DocumentStack3D() {
           return (
             <button
               key={layer.step}
+              id={`doc-stack-tab-${layer.step}`}
               type="button"
               role="tab"
               aria-selected={selected}
+              aria-controls={`doc-stack-panel-${layer.step}`}
+              tabIndex={selected ? 0 : -1}
               className={`doc-stack-tab ${selected ? "active" : ""}`}
               onClick={() => setActive(index)}
+              onKeyDown={(e) => handleTabKeyDown(e, index)}
             >
               <span className="doc-stack-tab-step">{layer.step}</span>
               <span className="doc-stack-tab-text">
@@ -283,7 +312,16 @@ export function DocumentStack3D() {
 
       <div
         className="doc-stack-stage"
+        role="button"
+        tabIndex={0}
+        aria-label="Cycle through 3D artifact layers"
         onClick={() => setActive((prev) => (prev + 1) % stackLayers.length)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            setActive((prev) => (prev + 1) % stackLayers.length);
+          }
+        }}
         title="Click to cycle through 3D artifact layers"
       >
         {stackLayers.map((layer, index) => {
@@ -293,6 +331,10 @@ export function DocumentStack3D() {
           return (
             <motion.article
               key={layer.step}
+              id={`doc-stack-panel-${layer.step}`}
+              role="tabpanel"
+              aria-labelledby={`doc-stack-tab-${layer.step}`}
+              aria-hidden={!isFront}
               className={`doc-stack-card doc-stack-${layer.theme}`}
               initial={false}
               animate={
@@ -347,7 +389,7 @@ export function TiltCard3D({
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
   const rectRef = useRef<DOMRect | null>(null);
-  const reduced = useReducedMotion();
+  const reduced = useClientReducedMotion();
 
   const x = useMotionValue(0);
   const y = useMotionValue(0);

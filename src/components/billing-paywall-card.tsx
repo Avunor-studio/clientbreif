@@ -71,8 +71,10 @@ export function BillingPaywallCard({
 
   const end = new Date(allowance.endsAt);
   const expired = end.getTime() <= Date.now();
-  const isPro = allowance.plan === "pro" && !expired;
-  const isPilot = allowance.plan === "pilot" && !expired;
+  const isProPlan = allowance.plan === "pro";
+  const isPilotPlan = allowance.plan === "pilot";
+  const isPro = isProPlan && !expired;
+  const isPilot = isPilotPlan && !expired;
   const isPaidActive = isPro || isPilot;
   const status = allowance.subscriptionStatus || "none";
   const usedMinutes = Math.floor(allowance.usedSeconds / 60);
@@ -131,11 +133,17 @@ export function BillingPaywallCard({
                 : status === "billing_issue"
                   ? "Pro · Payment attention needed"
                   : "Agency Workspace Pro"
-              : isPilot
-                ? "Monthly Pilot Active"
-                : expired
-                  ? "Trial Ended"
-                  : "14-Day Free Trial"}
+              : isProPlan && expired
+                ? status === "billing_issue"
+                  ? "Pro · Payment failed"
+                  : "Pro · Subscription Ended"
+                : isPilot
+                  ? "Monthly Pilot Active"
+                  : isPilotPlan && expired
+                    ? "Pilot Term Ended"
+                    : expired
+                      ? "Trial Ended"
+                      : "14-Day Free Trial"}
           </span>
         </div>
 
@@ -164,9 +172,9 @@ export function BillingPaywallCard({
           <div className="vault-stat">
             <span className="small muted">Current plan</span>
             <strong>
-              {isPro
+              {isProPlan
                 ? "Agency Pro · US$29/mo"
-                : isPilot
+                : isPilotPlan
                   ? "Monthly Pilot"
                   : "14-Day Free Trial · US$0"}
             </strong>
@@ -220,7 +228,7 @@ export function BillingPaywallCard({
               Ask a workspace admin to upgrade to Agency Pro (US$29/workspace/mo).
             </span>
           )}
-          {isPro && managementUrl && (
+          {isProPlan && managementUrl && (
             <a
               className="btn btn-outline"
               href={managementUrl}

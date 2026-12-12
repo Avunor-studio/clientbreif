@@ -74,6 +74,9 @@ export function validateCustomAnswers(
   const normalized: Record<string, string> = {};
   for (const q of questions) {
     const value = input[q.key];
+    if (value !== undefined && typeof value !== "string") {
+      throw new Error(`${q.label} must be text.`);
+    }
     const text = typeof value === "string" ? value.trim() : "";
     if (text.length > 4000) {
       throw new Error(`${q.label} must be 4000 characters or fewer.`);
@@ -82,6 +85,9 @@ export function validateCustomAnswers(
       throw new Error(`${q.label} is required.`);
     }
     if (text) normalized[q.key] = text;
+  }
+  if (new TextEncoder().encode(JSON.stringify(normalized)).byteLength > 32_000) {
+    throw new Error("Custom intake answers exceed the maximum allowed size.");
   }
   return normalized;
 }

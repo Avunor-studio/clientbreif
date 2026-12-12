@@ -6,6 +6,7 @@ import {
   getRevenueCatEntitlementId,
   getRevenueCatOfferingId,
   getRevenueCatWebApiKey,
+  isValidRevenueCatPurchaseLink,
   sanitizeHttpsUrl,
   type BillingPublicConfig,
 } from "./revenuecat-config";
@@ -93,6 +94,15 @@ export function isRevenueCatServerSyncConfigured(): boolean {
   );
 }
 
+export function isRevenueCatCheckoutAvailable(): boolean {
+  const webSdk = Boolean(getRevenueCatWebApiKey());
+  const purchaseLink = Boolean(
+    isRevenueCatServerSyncConfigured() &&
+      isValidRevenueCatPurchaseLink(process.env.REVENUECAT_PURCHASE_LINK),
+  );
+  return webSdk || purchaseLink;
+}
+
 function isoFromMs(ms: number | null | undefined): string | null {
   if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return null;
   return new Date(ms).toISOString();
@@ -126,10 +136,10 @@ export function parseRevenueCatWebhook(
   }
 
   const orgId = (event.app_user_id || event.original_app_user_id || "").trim();
-  if (!orgId) {
+  if (!orgId || !/^org_[A-Za-z0-9_-]+$/.test(orgId)) {
     return {
       kind: "ignore",
-      reason: "missing_app_user_id",
+      reason: orgId ? "invalid_app_user_id" : "missing_app_user_id",
       eventId: event.id,
       eventType,
     };
@@ -326,30 +336,39 @@ export async function fetchRevenueCatSubscription(
 
   const managementUrl = sanitizeHttpsUrl(primarySub?.management_url);
   const hasActiveEntitlement = activeEntitlements.length > 0;
+  const subStatus = (primarySub?.status || "").toLowerCase();
   const hasActiveSub = Boolean(
     primarySub &&
-      ["active", "trialing", "in_grace_period"].includes(
-        (primarySub.status || "").toLowerCase(),
-      ) &&
+      ["active", "trialing", "in_grace_period", "in_billing_retry"].includes(subStatus) &&
       (primarySub.current_period_ends_at == null ||
         primarySub.current_period_ends_at > nowMs),
   );
 
-  const active = hasActiveEntitlement || hasActiveSub;
+  // Only treat subscription status alone as active when wildcard entitlement ("*") is configured,
+  // or when the subscription is in grace/billing retry for the workspace (Wait: require entitlement match when not wildcard!).
+  const active =
+    targetEntitlement === "*"
+      ? hasActiveEntitlement || hasActiveSub
+      : hasActiveEntitlement;
   if (!active) {
+    const expiredStatus: SubscriptionStatus =
+      subStatus === "in_billing_retry" || subStatus === "in_grace_period"
+        ? "billing_issue"
+        : subscriptions.length > 0
+          ? "expired"
+          : "none";
     return {
       active: false,
-      status: subscriptions.length > 0 ? "expired" : "none",
+      status: expiredStatus,
       termStart: isoFromMs(primarySub?.current_period_starts_at),
       termEnd: isoFromMs(primarySub?.current_period_ends_at),
-      entitlementId: targetEntitlement,
+      entitlementId: null,
       productId: primarySub?.product_id || null,
       managementUrl,
     };
   }
 
   let status: SubscriptionStatus = "active";
-  const subStatus = (primarySub?.status || "").toLowerCase();
   const autoRenew = (primarySub?.auto_renewal_status || "").toLowerCase();
   if (subStatus === "in_billing_retry" || subStatus === "in_grace_period") {
     status = "billing_issue";
@@ -366,7 +385,9 @@ export async function fetchRevenueCatSubscription(
       isoFromMs(primarySub?.current_period_ends_at) ||
       isoFromMs(matchedEnt?.expires_at),
     entitlementId:
-      matchedEnt?.lookup_key || matchedEnt?.entitlement_id || targetEntitlement,
+      matchedEnt?.lookup_key ||
+      matchedEnt?.entitlement_id ||
+      (targetEntitlement !== "*" ? targetEntitlement : null),
     productId: primarySub?.product_id || null,
     managementUrl,
   };

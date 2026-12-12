@@ -44,7 +44,7 @@ export function MarketingNav() {
         </div>
         <details className="marketing-mobile-menu" ref={menu}>
           <summary aria-label="Open navigation">
-            <Menu size={22} />
+            <Menu size={22} aria-hidden="true" />
             <span>Menu</span>
           </summary>
           <nav
@@ -61,7 +61,7 @@ export function MarketingNav() {
             ))}
             <Link href="/sign-in" prefetch={false}>Sign in</Link>
             <Link href="/app" prefetch={false}>
-              Create workspace <ArrowUpRight size={16} />
+              Create workspace <ArrowUpRight size={16} aria-hidden="true" />
             </Link>
           </nav>
         </details>

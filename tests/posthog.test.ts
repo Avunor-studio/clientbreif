@@ -64,6 +64,8 @@ describe("posthog config & URL sanitization", () => {
     ).toBe("https://clientbrief.app/review?foo=1");
 
     expect(sanitizeAnalyticsUrl("/review#token=abcdef")).toBe("/review");
+    expect(sanitizeAnalyticsUrl("/page?token=abc&k=secret")).toBe("/page");
+    expect(sanitizeAnalyticsUrl("/page?a=1&token=abc&k=secret&b=2#k=leak")).toBe("/page?a=1&b=2");
   });
 
   it("no-ops cleanly in captureServerEvent when key is unset or in test mode", () => {

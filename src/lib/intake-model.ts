@@ -28,7 +28,14 @@ export type IntakeResponse = {
   answers: IntakeAnswers; custom_answers?: Record<string, string>; created_at: string;
   encryption_version?: number; encrypted_payload?: string | null; iv?: string | null;
 };
-export const intakeRefSchema = z.object({ responseId: z.string().uuid(), field: z.enum(intakeFields) });
+export const intakeRefSchema = z.object({
+  responseId: z.string().uuid(),
+  field: z.union([
+    z.enum(intakeFields),
+    z.string().regex(/^[a-z][a-z0-9_]{0,39}$/),
+    z.string().regex(/^custom:[a-z][a-z0-9_]{0,39}$/),
+  ]),
+});
 export type IntakeRef = z.infer<typeof intakeRefSchema>;
 
 export const prepGenerationSchema = z.object({
@@ -43,7 +50,12 @@ export type IntakePrep = z.infer<typeof prepSchema>;
 export function validateIntakeRefs(refs: IntakeRef[], responses: IntakeResponse[]) {
   for (const ref of refs) {
     const response = responses.find((r) => r.id === ref.responseId);
-    if (!response || !response.answers[ref.field]?.trim())
+    const customKey = ref.field.startsWith("custom:") ? ref.field.slice(7) : ref.field;
+    const builtInValue = (intakeFields as readonly string[]).includes(ref.field)
+      ? response?.answers[ref.field as IntakeField]
+      : undefined;
+    const customValue = response?.custom_answers?.[customKey];
+    if (!response || (!builtInValue?.trim() && !customValue?.trim()))
       throw new Error("An output references an unknown or empty intake answer.");
   }
 }

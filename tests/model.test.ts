@@ -56,6 +56,8 @@ describe("upload boundaries", () => {
       ["call.mp3", 100, "video/mp4", 60],
       ["call.mp3", 100, "audio/mpeg", Infinity],
       ["call.mp3", 100, "audio/mpeg", 3601],
+      ["call.constructor", 100, "audio/mpeg", 60],
+      ["mp3", 100, "audio/mpeg", 60],
     ] as const)
       expect(() => validateUpload(name, size, mime, duration)).toThrow();
   });

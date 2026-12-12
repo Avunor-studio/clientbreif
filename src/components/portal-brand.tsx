@@ -25,21 +25,22 @@ export function PortalBrand({
 }: {
   branding?: WorkspaceBranding | null;
 }) {
-  const [logoFailed, setLogoFailed] = useState(false);
+  const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
   if (!hasCustomBranding(branding)) return <Brand />;
   const name = branding?.display_name?.trim() || "ClientBrief";
-  const showLogo = Boolean(branding?.logo_url && !logoFailed);
+  const logoUrl = branding?.logo_url || "";
+  const showLogo = Boolean(logoUrl && failedLogoUrl !== logoUrl);
   return (
     <span className="brand portal-brand">
       {showLogo ? (
         // External agency logo URLs are user-supplied HTTPS assets; avoid Next/Image domain allowlists and Referer leaks.
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={branding!.logo_url}
+          src={logoUrl}
           alt={name}
           className="portal-brand-logo"
           referrerPolicy="no-referrer"
-          onError={() => setLogoFailed(true)}
+          onError={() => setFailedLogoUrl(logoUrl)}
         />
       ) : (
         <span

@@ -258,4 +258,56 @@ describe("RevenueCat Web Billing & Paywall integration", () => {
       managementUrl: "https://billing.revenuecat.com/portal/abc",
     });
   });
+
+  it("ignores non-org app_user_ids, isolates target entitlements, and surfaces billing_issue", async () => {
+    const anonAction = parseRevenueCatWebhook({
+      event: {
+        id: "evt_anon",
+        type: "INITIAL_PURCHASE",
+        app_user_id: "$RCAnonymousID:12345",
+        environment: "PRODUCTION",
+        entitlement_ids: ["pro"],
+      },
+    });
+    expect(anonAction).toMatchObject({ kind: "ignore", reason: "invalid_app_user_id" });
+
+    vi.stubEnv("REVENUECAT_API_KEY", "sk_test_key");
+    vi.stubEnv("REVENUECAT_PROJECT_ID", "proj_123");
+    const now = Date.parse("2026-12-10T12:00:00Z");
+    const end = now + 86_400_000 * 10;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (url: string) => {
+        if (url.includes("/active_entitlements")) {
+          return new Response(
+            JSON.stringify({
+              items: [{ entitlement_id: "other_ent", lookup_key: "other_plan", expires_at: end }],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                product_id: "other_product",
+                status: "in_billing_retry",
+                current_period_starts_at: now - 86_400_000,
+                current_period_ends_at: end,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }),
+    );
+
+    const state = await fetchRevenueCatSubscription("org_agency_1", now);
+    expect(state).toMatchObject({
+      active: false,
+      status: "billing_issue",
+      entitlementId: null,
+    });
+  });
 });

@@ -63,4 +63,42 @@ describe("scope suggestions", () => {
     const result = changeRequestMarkdown("Example", [change, { ...change, status: "dismissed", suggestion: { ...change.suggestion, title: "Dismissed work" } }]);
     expect(result).toContain("not approved"); expect(result).toContain("Not assessed"); expect(result).toContain("[1s]"); expect(result).not.toContain("Dismissed work");
   });
+
+  it("supports custom intake answer citations and custom brief baseline sections", () => {
+    const customIntake: IntakeResponse = {
+      ...intake,
+      custom_answers: { brand_adjectives: "Minimal, bold, editorial" },
+    };
+    const customBrief: Output["brief"] = {
+      ...brief,
+      customSections: [
+        {
+          key: "brand_direction",
+          label: "Brand direction",
+          items: [{ text: "Minimal editorial feel", segmentIds: [], intakeRefs: [{ responseId: iid, field: "custom:brand_adjectives" }] }],
+        },
+      ],
+    };
+    const out: Output = {
+      brief: customBrief,
+      decisions: [],
+      tasks: [],
+      followUp: "Please review.",
+    };
+    expect(() => validateReferences(outputSchema.parse(out), segments, [customIntake])).not.toThrow();
+
+    const scopeRes = scopeSchema.parse({
+      changes: [
+        {
+          title: "Adjust brand direction",
+          description: "Client shifted aesthetic direction",
+          reason: "Updated requirement",
+          category: "change",
+          segmentIds: [sid],
+          baselineRefs: ["custom:brand_direction:0"],
+        },
+      ],
+    });
+    expect(validateScope(scopeRes, segments, customBrief).changes).toHaveLength(1);
+  });
 });

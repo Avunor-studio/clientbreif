@@ -116,5 +116,10 @@ describe("zero-knowledge client-side crypto vault", () => {
     expect(await decryptJson(imported, enc)).toEqual(briefSnapshot);
 
     await expect(importLinkKey("short-bad-key")).rejects.toThrow("Invalid decryption key");
+    await expect(importLinkKey("not!valid*base64url?")).rejects.toThrow("Invalid decryption key");
+    const bundle = await createVaultBundle("initial-passphrase-2026", TEST_ITERATIONS);
+    await expect(
+      rotateVaultPassphrase(bundle.record, "", "passphrase", "new-passphrase-2027"),
+    ).rejects.toThrow("Enter your workspace passphrase");
   });
 });

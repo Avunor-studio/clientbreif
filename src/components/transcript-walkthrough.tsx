@@ -1,10 +1,14 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { ArrowRight, AudioLines, FileCheck2 } from "lucide-react";
 
 export function TranscriptWalkthrough() {
-  const reduced = useReducedMotion();
+  const rawReduced = useReducedMotion();
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  const reduced = Boolean(mounted && rawReduced);
 
   return (
     <figure
@@ -17,14 +21,12 @@ export function TranscriptWalkthrough() {
       <div className="transcript-flow-grid">
         <motion.div
           className="transcript-flow-card transcript-flow-source"
-          initial={
-            reduced ? false : { rotateY: -7, translateZ: -18, opacity: 0.92 }
-          }
+          initial={{ rotateY: -7, translateZ: -18, opacity: 0.92 }}
           whileInView={
-            reduced ? undefined : { rotateY: 0, translateZ: 0, opacity: 1 }
+            reduced ? { rotateY: 0, translateZ: 0, opacity: 1 } : { rotateY: 0, translateZ: 0, opacity: 1 }
           }
           viewport={{ once: true, amount: 0.35 }}
-          transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+          transition={reduced ? { duration: 0 } : { duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
           style={reduced ? undefined : { transformPerspective: 1100 }}
         >
           <div className="transcript-flow-label">
@@ -44,14 +46,10 @@ export function TranscriptWalkthrough() {
 
         <motion.div
           className="transcript-flow-card transcript-flow-result"
-          initial={
-            reduced ? false : { rotateY: 7, translateZ: -18, opacity: 0.92 }
-          }
-          whileInView={
-            reduced ? undefined : { rotateY: 0, translateZ: 0, opacity: 1 }
-          }
+          initial={{ rotateY: 7, translateZ: -18, opacity: 0.92 }}
+          whileInView={{ rotateY: 0, translateZ: 0, opacity: 1 }}
           viewport={{ once: true, amount: 0.35 }}
-          transition={{ duration: 0.6, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
+          transition={reduced ? { duration: 0 } : { duration: 0.6, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
           style={reduced ? undefined : { transformPerspective: 1100 }}
         >
           <div className="transcript-flow-label">

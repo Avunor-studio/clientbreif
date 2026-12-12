@@ -7,12 +7,26 @@ export async function api<T = Record<string, unknown>>(
     method,
     cache: "no-store",
     headers: { "Content-Type": "application/json" },
-    ...(body ? { body: JSON.stringify(body) } : {}),
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
-  const result = await res.json();
-  if (!res.ok)
-    throw new ApiError(result.error || "Request failed.", res.status);
-  return result;
+  const text = await res.text();
+  let result: Record<string, unknown> | null = null;
+  if (text) {
+    try {
+      result = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      if (!res.ok) throw new ApiError(`Request failed (${res.status}).`, res.status);
+      throw new ApiError("Server returned an invalid JSON response.", res.status);
+    }
+  }
+  if (!res.ok) {
+    const message =
+      result && typeof result.error === "string" && result.error
+        ? result.error
+        : `Request failed (${res.status}).`;
+    throw new ApiError(message, res.status);
+  }
+  return (result ?? {}) as T;
 }
 export class ApiError extends Error {
   constructor(
